@@ -1,0 +1,254 @@
+//! Shared application state, settings/security persistence, redacted log ring buffer.
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::Mutex as AsyncMutex;
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+// ---------- errors ----------
+#[derive(Debug, Clone, Serialize)]
+pub struct CmdError {
+    pub code: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u64>,
+}
+impl CmdError {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        CmdError {
+            code: code.into(),
+            message: message.into(),
+            seconds: None,
+        }
+    }
+    pub fn internal(e: impl std::fmt::Display) -> Self {
+        CmdError::new("internal", e.to_string())
+    }
+}
+pub type CmdResult<T> = Result<T, CmdError>;
+
+// ---------- settings ----------
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShortcutCfg {
+    pub key: String,
+    pub enabled: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShortcutsCfg {
+    pub toggle: ShortcutCfg,
+    pub quick_create: ShortcutCfg,
+    pub lock: ShortcutCfg,
+}
+impl Default for ShortcutCfg {
+    fn default() -> Self {
+        ShortcutCfg {
+            key: String::new(),
+            enabled: true,
+        }
+    }
+}
+impl Default for ShortcutsCfg {
+    fn default() -> Self {
+        ShortcutsCfg {
+            toggle: ShortcutCfg {
+                key: "Ctrl+Home".into(),
+                enabled: true,
+            },
+            quick_create: ShortcutCfg {
+                key: "Ctrl+Shift+N".into(),
+                enabled: true,
+            },
+            lock: ShortcutCfg {
+                key: "Ctrl+Shift+L".into(),
+                enabled: true,
+            },
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Pos {
+    pub x: i32,
+    pub y: i32,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub server_url: Option<String>,
+    pub theme: String,
+    pub bubble_pos: Option<Pos>,
+    pub bubble_visible: bool,
+    pub start_expanded: bool,
+    pub notif_show_detail: bool,
+    pub shortcuts: ShortcutsCfg,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            server_url: None,
+            theme: "system".into(),
+            bubble_pos: None,
+            bubble_visible: true,
+            start_expanded: false,
+            notif_show_detail: false,
+            shortcuts: ShortcutsCfg::default(),
+        }
+    }
+}
+
+// ---------- security (hashes only, never plaintext) ----------
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Security {
+    pub setup_done: bool,
+    pub pw_hash: Option<String>,
+    pub recovery_hash: Option<String>,
+    pub fail_count: u32,
+    pub lockout_until: i64,
+}
+
+// ---------- session (memory only) ----------
+#[derive(Debug, Clone)]
+pub struct Session {
+    pub access: String,
+    pub refresh: String,
+    pub expires_at: i64,
+}
+
+pub struct AppState {
+    pub dir: PathBuf,
+    pub settings: Mutex<Settings>,
+    pub security: Mutex<Security>,
+    pub session: AsyncMutex<Option<Session>>,
+    pub has_session: AtomicBool,
+    pub me: Mutex<Option<Value>>,
+    pub app_unlocked: AtomicBool,
+    pub offline: AtomicBool,
+    pub unread: AtomicU32,
+    pub seeded: AtomicBool,
+    pub notified: Mutex<HashSet<String>>,
+    pub shortcut_results: Mutex<Vec<(String, bool, Option<String>)>>,
+    pub logs: Mutex<VecDeque<String>>,
+    pub http: reqwest::Client,
+}
+
+pub fn load_json<T: DeserializeOwned + Default>(path: &Path) -> T {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_json<T: Serialize>(path: &Path, v: &T) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(v).unwrap_or_default())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(tmp, path)
+}
+
+/// Removes anything that looks like a token / long secret before it reaches the log buffer.
+pub fn redact(s: &str) -> String {
+    s.split_whitespace()
+        .map(|w| {
+            let alnum = w
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_')
+                .count();
+            if w.starts_with("eyJ") || (w.len() > 40 && alnum * 10 > w.len() * 8) {
+                "[redacted]"
+            } else {
+                w
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+impl AppState {
+    pub fn new(dir: PathBuf, http: reqwest::Client) -> Self {
+        let settings: Settings = load_json(&dir.join("settings.json"));
+        let security: Security = load_json(&dir.join("security.json"));
+        AppState {
+            dir,
+            settings: Mutex::new(settings),
+            security: Mutex::new(security),
+            session: AsyncMutex::new(None),
+            has_session: AtomicBool::new(false),
+            me: Mutex::new(None),
+            app_unlocked: AtomicBool::new(false),
+            offline: AtomicBool::new(false),
+            unread: AtomicU32::new(0),
+            seeded: AtomicBool::new(false),
+            notified: Mutex::new(HashSet::new()),
+            shortcut_results: Mutex::new(Vec::new()),
+            logs: Mutex::new(VecDeque::with_capacity(256)),
+            http,
+        }
+    }
+
+    pub fn phase(&self) -> &'static str {
+        if !self.security.lock().unwrap().setup_done {
+            "setup"
+        } else if !self.app_unlocked.load(Ordering::SeqCst) {
+            "locked"
+        } else if !self.has_session.load(Ordering::SeqCst) {
+            "login"
+        } else {
+            "ready"
+        }
+    }
+
+    pub fn log(&self, level: &str, msg: &str) {
+        let line = format!("{} [{}] {}", now(), level, redact(msg));
+        let mut l = self.logs.lock().unwrap();
+        if l.len() >= 300 {
+            l.pop_front();
+        }
+        l.push_back(line);
+    }
+
+    pub fn save_settings(&self) {
+        let s = self.settings.lock().unwrap().clone();
+        if let Err(e) = save_json(&self.dir.join("settings.json"), &s) {
+            self.log("ERROR", &format!("save settings: {e}"));
+        }
+    }
+    pub fn save_security(&self) {
+        let s = self.security.lock().unwrap().clone();
+        if let Err(e) = save_json(&self.dir.join("security.json"), &s) {
+            self.log("ERROR", &format!("save security: {e}"));
+        }
+    }
+
+    pub fn bubble_payload(&self) -> Value {
+        let phase = self.phase();
+        json!({
+            "locked": phase == "locked" || phase == "setup",
+            "offline": self.offline.load(Ordering::SeqCst),
+            "unread": self.unread.load(Ordering::SeqCst),
+            "phase": phase,
+        })
+    }
+}
+
+/// Push current state to every window (bubble badge, panel phase).
+pub fn broadcast(app: &AppHandle, st: &AppState) {
+    let _ = app.emit("bubble-state", st.bubble_payload());
+    let _ = app.emit("phase-changed", json!({ "phase": st.phase() }));
+}

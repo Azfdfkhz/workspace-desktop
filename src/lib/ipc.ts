@@ -1,0 +1,95 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+
+export type Status = 'not_started' | 'todo' | 'in_progress' | 'in_review' | 'revision' | 'completed' | 'cancelled';
+export type Priority = 'low' | 'medium' | 'high' | 'urgent';
+export type Role = 'leader' | 'management' | 'member';
+export type Phase = 'setup' | 'locked' | 'login' | 'ready';
+export type Me = {
+  user: { id: string; email: string; display_name: string }; workspace: { id: string; name: string }; role: Role;
+  stats: { open: number; overdue: number; in_review: number; revision: number; unread: number };
+};
+export type TaskSummary = {
+  id: string; title: string; status: Status; priority: Priority; due_at: string | null; overdue: boolean;
+  project: { id: string; name: string } | null; assignees: { user_id: string; display_name: string }[];
+};
+export type Attachment = {
+  id: string; source_type: 'supabase' | 'google_drive' | 'external_link' | 'text'; file_name: string | null; mime_type: string | null;
+  file_size: number | null; external_url: string | null; text_preview: string | null;
+};
+export type TaskDetail = TaskSummary & {
+  description: string | null; start_at: string | null; created_at: string;
+  checklist: { id: string; title: string; done: boolean }[]; references: Attachment[];
+  comments: { id: string; author: string; body: string; created_at: string }[];
+  latest_submission: { id: string; number: number; message: string | null; submitted_at: string; submitted_by_name: string; attachments: Attachment[] } | null;
+  latest_review: { decision: 'approved' | 'revision_requested'; feedback: string | null; reviewed_at: string; reviewer_name: string } | null;
+  allowed_status: Status[]; can_submit: boolean; can_review: boolean;
+};
+export type Notif = { id: string; event_type: string; title: string; resource_type: string | null; resource_id: string | null; read_at: string | null; created_at: string };
+export type ShortcutCfg = { key: string; enabled: boolean };
+export type Settings = {
+  server_url: string | null; theme: 'system' | 'light' | 'dark'; bubble_pos: { x: number; y: number } | null; bubble_visible: boolean;
+  start_expanded: boolean; notif_show_detail: boolean;
+  shortcuts: { toggle: ShortcutCfg; quick_create: ShortcutCfg; lock: ShortcutCfg };
+};
+export type AppError = { code: string; message: string; seconds?: number };
+export type View = 'home' | 'tasks' | 'create' | 'notifications' | 'settings' | 'task';
+export type NavTarget = { view: View; id?: string };
+export type DiagItem = { name: string; status: 'ok' | 'warn' | 'fail'; detail: string };
+
+export const DEFAULT_SHORTCUTS: Settings['shortcuts'] = {
+  toggle: { key: 'Ctrl+Home', enabled: true }, quick_create: { key: 'Ctrl+Shift+N', enabled: true }, lock: { key: 'Ctrl+Shift+L', enabled: true },
+};
+
+export function toErr(e: unknown): AppError {
+  if (e && typeof e === 'object' && 'message' in e) {
+    const o = e as Record<string, unknown>;
+    return { code: String(o.code ?? 'internal'), message: String(o.message), seconds: typeof o.seconds === 'number' ? o.seconds : undefined };
+  }
+  return { code: 'internal', message: typeof e === 'string' ? e : 'Terjadi kesalahan tak terduga.' };
+}
+export const errMsg = (e: unknown) => {
+  const x = toErr(e);
+  return x.code === 'network' ? 'Tidak dapat terhubung ke server. Periksa koneksi internet.' : x.message;
+};
+
+const call = <T>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
+
+export const ipc = {
+  getPhase: () => call<{ phase: Phase; settings: Settings; lockout_seconds: number; me: Me | null }>('get_phase'),
+  checkServer: (url: string) => call<{ ok: true }>('check_server', { url }),
+  setupCreatePassword: (server_url: string, password: string) => call<{ recovery_code: string }>('setup_create_password', { serverUrl: server_url, server_url, password }),
+  unlock: (password: string) => call<{ phase: Phase }>('unlock', { password }),
+  recoverReset: (recovery_code: string, new_password: string) => call<{ recovery_code: string }>('recover_reset', { recoveryCode: recovery_code, recovery_code, newPassword: new_password, new_password }),
+  resetLocal: () => call<object>('reset_local'),
+  lockNow: () => call<object>('lock_now'),
+  changePassword: (current: string, new_password: string) => call<object>('change_password', { current, newPassword: new_password, new_password }),
+  regenerateRecovery: (password: string) => call<{ recovery_code: string }>('regenerate_recovery', { password }),
+  wsLoginPassword: (email: string, password: string) => call<Me>('ws_login_password', { email, password }),
+  wsOtpSend: (email: string) => call<object>('ws_otp_send', { email }),
+  wsOtpVerify: (email: string, token: string) => call<Me>('ws_otp_verify', { email, token }),
+  wsLogout: () => call<object>('ws_logout'),
+  api: <T = unknown>(method: string, path: string, body?: unknown) => call<T>('api_request', { method, path, body: body ?? null }),
+  refreshMe: () => call<Me>('refresh_me'),
+  pickFile: () => call<{ path: string; name: string; size: number } | null>('pick_file'),
+  uploadFile: (task_id: string, path: string) => call<{ version_id: string; file_name: string }>('upload_file', { taskId: task_id, task_id, path }),
+  openWeb: (path?: string) => call<object>('open_web', { path: path ?? null }),
+  getSettings: () => call<Settings>('get_settings'),
+  saveSettings: (patch: Partial<Settings>) => call<Settings>('save_settings', { patch }),
+  setShortcuts: (shortcuts: Settings['shortcuts']) => call<{ results: { action: string; ok: boolean; error?: string }[] }>('set_shortcuts', { shortcuts }),
+  testShortcut: (key: string) => call<{ ok: boolean; error?: string }>('test_shortcut', { key }),
+  panelClose: () => call<object>('panel_close'),
+  panelMode: (mode: 'auth' | 'dock') => call<object>('panel_mode', { mode }),
+  reloadInterface: () => call<object>('reload_interface'),
+  restartApp: () => call<object>('restart_app'),
+  reconnectBackend: () => call<{ ok: boolean; latency_ms: number }>('reconnect_backend'),
+  clearCache: () => call<{ cleared_bytes: number }>('clear_cache'),
+  runDiagnostics: () => call<{ items: DiagItem[] }>('run_diagnostics'),
+  exportLogs: () => call<{ path: string } | null>('export_logs'),
+  appVersion: () => call<{ app: string; tauri: string }>('app_version'),
+  quitApp: () => call<object>('quit_app'),
+};
+
+export function on<T>(event: string, cb: (p: T) => void): Promise<UnlistenFn> {
+  return listen<T>(event, (e) => cb(e.payload));
+}

@@ -1,0 +1,604 @@
+//! Tauri commands (contract section 2). Locking is enforced here in Rust, not in the UI.
+use crate::{
+    api, diagnostics, security,
+    state::{broadcast, AppState, CmdError, CmdResult, Settings},
+    windows,
+};
+use futures_util::stream;
+use serde_json::{json, Value};
+use std::sync::atomic::Ordering;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+use tokio::io::AsyncReadExt;
+
+type St<'a> = State<'a, AppState>;
+const MAX_UPLOAD: u64 = 10 * 1024 * 1024;
+const EXTS: &[&str] = &[
+    "pdf", "png", "jpg", "jpeg", "webp", "gif", "txt", "md", "docx", "xlsx", "pptx",
+];
+
+fn ensure_unlocked(st: &AppState) -> CmdResult<()> {
+    if st.app_unlocked.load(Ordering::SeqCst) {
+        Ok(())
+    } else {
+        Err(CmdError::new("app_locked", "Aplikasi terkunci"))
+    }
+}
+
+// ---------- phase / setup / lock ----------
+#[tauri::command(rename_all = "snake_case")]
+pub fn get_phase(st: St<'_>) -> Value {
+    json!({
+        "phase": st.phase(),
+        "settings": st.settings.lock().unwrap().clone(),
+        "lockout_seconds": security::lockout_remaining(&st),
+        "me": if st.phase() == "ready" { st.me.lock().unwrap().clone() } else { None },
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn check_server(app: AppHandle, url: String) -> CmdResult<Value> {
+    let clean = api::validate_server_url(&url)?;
+    let st = app.state::<AppState>();
+    let prev = st.settings.lock().unwrap().server_url.replace(clean);
+    let (ok, _, msg) = diagnostics::ping(&app).await;
+    if !ok {
+        st.settings.lock().unwrap().server_url = prev; // do not keep an unreachable URL
+        return Err(CmdError::new(
+            "network",
+            if msg.is_empty() {
+                "Server tidak merespons".to_string()
+            } else {
+                msg
+            },
+        ));
+    }
+    st.settings.lock().unwrap().server_url = prev;
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn setup_create_password(
+    app: AppHandle,
+    server_url: String,
+    password: String,
+) -> CmdResult<Value> {
+    let st = app.state::<AppState>();
+    let url = api::validate_server_url(&server_url)?;
+    let code = security::set_credentials(&st, password).await?;
+    st.settings.lock().unwrap().server_url = Some(url);
+    st.save_settings();
+    st.app_unlocked.store(true, Ordering::SeqCst);
+    st.log("INFO", "setup selesai");
+    broadcast(&app, &st);
+    Ok(json!({ "recovery_code": code }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn unlock(app: AppHandle, password: String) -> CmdResult<Value> {
+    let st = app.state::<AppState>();
+    security::check_password(&st, password).await?;
+    st.app_unlocked.store(true, Ordering::SeqCst);
+    broadcast(&app, &st);
+    Ok(json!({ "phase": st.phase() }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn recover_reset(
+    app: AppHandle,
+    recovery_code: String,
+    new_password: String,
+) -> CmdResult<Value> {
+    let st = app.state::<AppState>();
+    security::validate_new_password(&new_password)?;
+    security::check_recovery(&st, recovery_code).await?;
+    let code = security::set_credentials(&st, new_password).await?; // one-time: new password + fresh code
+    st.app_unlocked.store(true, Ordering::SeqCst);
+    st.log("INFO", "password diatur ulang via recovery code");
+    broadcast(&app, &st);
+    Ok(json!({ "recovery_code": code }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn reset_local(app: AppHandle) -> CmdResult<Value> {
+    let st = app.state::<AppState>();
+    api::logout(&app).await;
+    let _ = std::fs::remove_file(st.dir.join("security.json"));
+    let _ = std::fs::remove_file(st.dir.join("settings.json"));
+    *st.security.lock().unwrap() = Default::default();
+    *st.settings.lock().unwrap() = Settings::default();
+    st.app_unlocked.store(false, Ordering::SeqCst);
+    st.log("WARN", "reset lokal dijalankan");
+    let cfg = st.settings.lock().unwrap().shortcuts.clone();
+    crate::shortcuts::apply(&app, &cfg);
+    broadcast(&app, &st);
+    Ok(json!({}))
+}
+
+pub fn do_lock(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    if st.security.lock().unwrap().setup_done {
+        st.app_unlocked.store(false, Ordering::SeqCst);
+        st.log("INFO", "aplikasi dikunci");
+        broadcast(app, &st);
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn lock_now(app: AppHandle) -> Value {
+    do_lock(&app);
+    json!({})
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn change_password(
+    app: AppHandle,
+    current: String,
+    new_password: String,
+) -> CmdResult<Value> {
+    let st = app.state::<AppState>();
+    ensure_unlocked(&st)?;
+    security::validate_new_password(&new_password)?;
+    security::check_password(&st, current).await?;
+    security::set_password_only(&st, new_password).await?;
+    Ok(json!({}))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn regenerate_recovery(app: AppHandle, password: String) -> CmdResult<Value> {
+    let st = app.state::<AppState>();
+    ensure_unlocked(&st)?;
+    security::check_password(&st, password).await?;
+    Ok(json!({ "recovery_code": security::new_recovery(&st).await? }))
+}
+
+// ---------- workspace auth ----------
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ws_login_password(
+    app: AppHandle,
+    email: String,
+    password: String,
+) -> CmdResult<Value> {
+    api::login(
+        &app,
+        "/api/desktop/auth/password",
+        json!({ "email": email, "password": password }),
+    )
+    .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ws_otp_send(app: AppHandle, email: String) -> CmdResult<Value> {
+    ensure_unlocked(&app.state::<AppState>())?;
+    api::raw(
+        &app,
+        "POST",
+        "/api/desktop/auth/otp",
+        Some(&json!({ "email": email })),
+        None,
+    )
+    .await?;
+    Ok(json!({}))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ws_otp_verify(app: AppHandle, email: String, token: String) -> CmdResult<Value> {
+    api::login(
+        &app,
+        "/api/desktop/auth/verify",
+        json!({ "email": email, "token": token }),
+    )
+    .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ws_logout(app: AppHandle) -> CmdResult<Value> {
+    api::logout(&app).await;
+    Ok(json!({}))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn api_request(
+    app: AppHandle,
+    method: String,
+    path: String,
+    body: Option<Value>,
+) -> CmdResult<Value> {
+    let m = method.to_uppercase();
+    if !["GET", "POST", "PATCH", "PUT", "DELETE"].contains(&m.as_str()) {
+        return Err(CmdError::new("validation", "Metode tidak diizinkan"));
+    }
+    if !path.starts_with("/api/desktop/")
+        || path.starts_with("/api/desktop/auth")
+        || path.contains("..")
+        || path.contains("//")
+    {
+        return Err(CmdError::new("forbidden", "Path tidak diizinkan"));
+    }
+    api::authed(&app, &m, &path, body.as_ref()).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn refresh_me(app: AppHandle) -> CmdResult<Value> {
+    api::fetch_me(&app).await
+}
+
+// ---------- files ----------
+fn ext_of(name: &str) -> String {
+    name.rsplit('.').next().unwrap_or("").to_lowercase()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn pick_file(app: AppHandle) -> CmdResult<Value> {
+    ensure_unlocked(&app.state::<AppState>())?;
+    let panel = app.get_webview_window("panel");
+    if let Some(p) = &panel {
+        let _ = p.set_always_on_top(false); // native dialog must not hide behind the panel
+    }
+    let a = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        a.dialog()
+            .file()
+            .add_filter("Dokumen & gambar", EXTS)
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(CmdError::internal)?;
+    if let Some(p) = &panel {
+        let _ = p.set_always_on_top(true);
+    }
+    let Some(fp) = picked else {
+        return Ok(Value::Null);
+    };
+    let path = fp.into_path().map_err(CmdError::internal)?;
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if !EXTS.contains(&ext_of(&name).as_str()) {
+        return Err(CmdError::new("validation", "Tipe file tidak diizinkan"));
+    }
+    let size = std::fs::metadata(&path).map_err(CmdError::internal)?.len();
+    if size > MAX_UPLOAD {
+        return Err(CmdError::new("validation", "File melebihi 10 MB"));
+    }
+    Ok(json!({ "path": path.to_string_lossy(), "name": name, "size": size }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn upload_file(app: AppHandle, task_id: String, path: String) -> CmdResult<Value> {
+    let st = app.state::<AppState>();
+    ensure_unlocked(&st)?;
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if !EXTS.contains(&ext_of(&name).as_str()) {
+        return Err(CmdError::new("validation", "Tipe file tidak diizinkan"));
+    }
+    let size = tokio::fs::metadata(&path)
+        .await
+        .map_err(|_| CmdError::new("validation", "File tidak dapat dibaca"))?
+        .len();
+    if size > MAX_UPLOAD {
+        return Err(CmdError::new("validation", "File melebihi 10 MB"));
+    }
+    let slot = api::authed(
+        &app,
+        "POST",
+        "/api/desktop/uploads",
+        Some(&json!({ "task_id": task_id, "file_name": name, "file_size": size })),
+    )
+    .await?;
+    let upload_url = slot["upload_url"]
+        .as_str()
+        .ok_or_else(|| CmdError::new("server", "upload_url tidak ada"))?
+        .to_string();
+    let spath = slot["path"]
+        .as_str()
+        .ok_or_else(|| CmdError::new("server", "path tidak ada"))?
+        .to_string();
+    let mime = slot["mime_type"]
+        .as_str()
+        .unwrap_or("application/octet-stream")
+        .to_string();
+
+    let file = tokio::fs::File::open(&path)
+        .await
+        .map_err(|_| CmdError::new("validation", "File tidak dapat dibuka"))?;
+    let (a2, p2) = (app.clone(), path.clone());
+    // 64KB chunks: constant memory regardless of file size, progress event per chunk.
+    let body_stream = stream::unfold((file, 0u64), move |(mut f, sent)| {
+        let (a, p) = (a2.clone(), p2.clone());
+        async move {
+            let mut buf = vec![0u8; 64 * 1024];
+            match f.read(&mut buf).await {
+                Ok(0) => None,
+                Ok(n) => {
+                    buf.truncate(n);
+                    let sent = sent + n as u64;
+                    let _ = a.emit_to(
+                        "panel",
+                        "upload-progress",
+                        json!({ "path": p, "sent": sent, "total": size }),
+                    );
+                    Some((Ok::<Vec<u8>, std::io::Error>(buf), (f, sent)))
+                }
+                Err(e) => Some((Err(e), (f, sent))),
+            }
+        }
+    });
+    let resp = st
+        .http
+        .put(&upload_url)
+        .header(reqwest::header::CONTENT_TYPE, mime)
+        .header(reqwest::header::CONTENT_LENGTH, size)
+        .timeout(std::time::Duration::from_secs(900))
+        .body(reqwest::Body::wrap_stream(body_stream))
+        .send()
+        .await
+        .map_err(|_| CmdError::new("network", "Upload gagal: koneksi terputus"))?;
+    if !resp.status().is_success() {
+        st.log("WARN", &format!("upload PUT -> {}", resp.status().as_u16()));
+        return Err(CmdError::new(
+            "server",
+            format!("Upload ditolak storage (status {})", resp.status().as_u16()),
+        ));
+    }
+    api::authed(
+        &app,
+        "POST",
+        "/api/desktop/uploads/complete",
+        Some(&json!({ "task_id": task_id, "path": spath, "file_name": name, "file_size": size })),
+    )
+    .await
+}
+
+pub fn open_url(app: &AppHandle, path: &str) -> CmdResult<()> {
+    let st = app.state::<AppState>();
+    let base = st
+        .settings
+        .lock()
+        .unwrap()
+        .server_url
+        .clone()
+        .ok_or_else(|| CmdError::new("not_ready", "URL server belum diatur"))?;
+    let p = if path.is_empty() || path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("/{path}")
+    };
+    app.opener()
+        .open_url(format!("{base}{p}"), None::<&str>)
+        .map_err(CmdError::internal)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn open_web(app: AppHandle, path: Option<String>) -> CmdResult<Value> {
+    open_url(&app, path.as_deref().unwrap_or(""))?;
+    Ok(json!({}))
+}
+
+// ---------- settings / shortcuts ----------
+fn merge(a: &mut Value, b: &Value) {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            for (k, v) in y {
+                merge(x.entry(k.clone()).or_insert(Value::Null), v);
+            }
+        }
+        (a, b) => *a = b.clone(),
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn get_settings(st: St<'_>) -> Settings {
+    st.settings.lock().unwrap().clone()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn save_settings(app: AppHandle, patch: Value) -> CmdResult<Settings> {
+    let st = app.state::<AppState>();
+    let mut v =
+        serde_json::to_value(st.settings.lock().unwrap().clone()).map_err(CmdError::internal)?;
+    let mut patch = patch;
+    if let Some(o) = patch.as_object_mut() {
+        o.remove("server_url"); // changed only through setup / check_server
+        o.remove("shortcuts"); // changed only through set_shortcuts (validated)
+    }
+    merge(&mut v, &patch);
+    let ns: Settings =
+        serde_json::from_value(v).map_err(|e| CmdError::new("validation", e.to_string()))?;
+    let vis_changed = ns.bubble_visible != st.settings.lock().unwrap().bubble_visible;
+    *st.settings.lock().unwrap() = ns.clone();
+    st.save_settings();
+    if vis_changed {
+        windows::set_bubble_visible(&app, ns.bubble_visible);
+    }
+    let _ = app.emit("settings-changed", &ns);
+    Ok(ns)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_shortcuts(app: AppHandle, shortcuts: Value) -> CmdResult<Value> {
+    let st = app.state::<AppState>();
+    let cfg: crate::state::ShortcutsCfg = serde_json::from_value(shortcuts)
+        .map_err(|e| CmdError::new("validation", e.to_string()))?;
+    let results = crate::shortcuts::apply(&app, &cfg);
+    {
+        // Persist only entries that registered OK; failed ones keep their previous value.
+        let mut s = st.settings.lock().unwrap();
+        for r in &results {
+            if r["ok"].as_bool() == Some(true) {
+                match r["action"].as_str().unwrap_or("") {
+                    "toggle" => s.shortcuts.toggle = cfg.toggle.clone(),
+                    "quick_create" => s.shortcuts.quick_create = cfg.quick_create.clone(),
+                    "lock" => s.shortcuts.lock = cfg.lock.clone(),
+                    _ => {}
+                }
+            }
+        }
+    }
+    st.save_settings();
+    // Failed entries were unregistered by apply(); restore the saved ones.
+    if results.iter().any(|r| r["ok"].as_bool() != Some(true)) {
+        let saved = st.settings.lock().unwrap().shortcuts.clone();
+        crate::shortcuts::apply(&app, &saved);
+    }
+    Ok(json!({ "results": results }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn test_shortcut(app: AppHandle, key: String) -> Value {
+    crate::shortcuts::test(&app, &key)
+}
+
+// ---------- windows ----------
+#[tauri::command(rename_all = "snake_case")]
+pub fn panel_open(app: AppHandle, view: Option<String>, id: Option<String>) -> CmdResult<Value> {
+    windows::open_panel(&app, view.map(|v| (v, id))).map_err(CmdError::internal)?;
+    Ok(json!({}))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn panel_close(app: AppHandle) -> Value {
+    windows::close_panel(&app);
+    json!({})
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn panel_mode(app: AppHandle, mode: String) -> Value {
+    windows::apply_mode(&app, &mode);
+    json!({})
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn bubble_toggle(app: AppHandle) -> Value {
+    windows::toggle_panel(&app);
+    json!({})
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn bubble_set_visible(app: AppHandle, visible: bool) -> Value {
+    windows::set_bubble_visible(&app, visible);
+    json!({})
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn bubble_start_drag(window: tauri::WebviewWindow) -> Value {
+    let _ = window.start_dragging();
+    json!({})
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn bubble_state(st: St<'_>) -> Value {
+    st.bubble_payload()
+}
+
+// ---------- recovery / maintenance ----------
+#[tauri::command(rename_all = "snake_case")]
+pub fn reload_interface(app: AppHandle) -> Value {
+    if let Some(w) = app.get_webview_window("panel") {
+        let _ = w.eval("window.location.reload()");
+    }
+    json!({})
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn restart_app(app: AppHandle) -> CmdResult<Value> {
+    api::logout(&app).await;
+    app.restart()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn reconnect_backend(app: AppHandle) -> CmdResult<Value> {
+    let (ok, ms, msg) = diagnostics::ping(&app).await;
+    if ok {
+        let a = app.clone();
+        tauri::async_runtime::spawn(async move {
+            crate::poller::poll_once(&a).await;
+        });
+    }
+    if ok {
+        Ok(json!({ "ok": true, "latency_ms": ms as u64 }))
+    } else {
+        Err(CmdError::new("network", msg))
+    }
+}
+
+fn dir_size(p: &std::path::Path) -> u64 {
+    std::fs::read_dir(p)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| match e.metadata() {
+                    Ok(m) if m.is_dir() => dir_size(&e.path()),
+                    Ok(m) => m.len(),
+                    Err(_) => 0,
+                })
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn clear_cache(app: AppHandle) -> CmdResult<Value> {
+    // Only the OS cache dir; settings.json / security.json live in app_data_dir and are never touched.
+    let mut bytes = 0;
+    if let Ok(dir) = app.path().app_cache_dir() {
+        bytes = dir_size(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+    }
+    app.state::<AppState>().notified.lock().unwrap().clear();
+    Ok(json!({ "cleared_bytes": bytes }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn run_diagnostics(app: AppHandle) -> CmdResult<Value> {
+    diagnostics::run(&app).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn export_logs(app: AppHandle) -> CmdResult<Value> {
+    let diag = diagnostics::run(&app).await?;
+    let text = diagnostics::log_text(&app.state::<AppState>(), &diag);
+    let panel = app.get_webview_window("panel");
+    if let Some(p) = &panel {
+        let _ = p.set_always_on_top(false);
+    }
+    let a = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        a.dialog()
+            .file()
+            .set_file_name("workspace-logs.txt")
+            .blocking_save_file()
+    })
+    .await
+    .map_err(CmdError::internal)?;
+    if let Some(p) = &panel {
+        let _ = p.set_always_on_top(true);
+    }
+    let Some(fp) = picked else {
+        return Ok(Value::Null);
+    };
+    let path = fp.into_path().map_err(CmdError::internal)?;
+    std::fs::write(&path, text).map_err(CmdError::internal)?;
+    Ok(json!({ "path": path.to_string_lossy() }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn app_version() -> Value {
+    json!({ "app": env!("CARGO_PKG_VERSION"), "tauri": tauri::VERSION })
+}
+
+pub async fn quit(app: &AppHandle) {
+    api::logout(app).await;
+    app.exit(0);
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn quit_app(app: AppHandle) -> CmdResult<Value> {
+    quit(&app).await;
+    Ok(json!({}))
+}
