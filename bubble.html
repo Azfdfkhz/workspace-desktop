@@ -1,4 +1,46 @@
 <!doctype html>
-<html lang="id"><head><meta charset="UTF-8" /><title>Workspace Bubble</title>
-<style>html,body{margin:0;background:transparent;overflow:hidden;user-select:none;-webkit-user-select:none}</style></head>
-<body><div id="bubble" role="button" tabindex="0" aria-label="Buka Workspace"></div><script type="module" src="/src/bubble.ts"></script></body></html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Workspace Dynamic Island</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; user-select: none; -webkit-user-select: none; }
+    body { display: grid; place-items: center; }
+    #bubble {
+      position: relative; display: flex; align-items: center; justify-content: center; gap: 9px;
+      width: 112px; height: 42px; padding: 0 15px; border: 1px solid rgba(255,255,255,.10);
+      border-radius: 999px; background: #090b0a; color: #f5f7f5;
+      box-shadow: 0 7px 24px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.055);
+      cursor: pointer; outline: none; overflow: hidden;
+      transition: width 360ms cubic-bezier(.2,.8,.2,1), height 360ms cubic-bezier(.2,.8,.2,1),
+        background 220ms ease, box-shadow 220ms ease, border-color 220ms ease;
+      -webkit-app-region: no-drag;
+    }
+    #bubble:hover { border-color: rgba(255,255,255,.2); box-shadow: 0 9px 28px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,255,255,.07); }
+    #bubble.is-expanded { width: 206px; }
+    #bubble.is-locked { width: 126px; }
+    #island-clock { font-size: 13px; line-height: 1; font-weight: 650; letter-spacing: .035em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #task-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: #80c4a2; margin-left: 1px; }
+    #task-dot.is-overdue { background: #e7a45f; box-shadow: 0 0 9px rgba(231,164,95,.55); }
+    #task-label { min-width: 0; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; font-weight: 550; color: #d6ded9; animation: reveal 260ms ease both; }
+    #unread-badge { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #bd725f; color: white; font-size: 9px; font-weight: 700; }
+    #offline-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: #e0a04f; }
+    [hidden] { display: none !important; }
+    @keyframes reveal { from { opacity: 0; transform: translateX(-5px); } to { opacity: 1; transform: translateX(0); } }
+    @media (prefers-reduced-motion: reduce) { #bubble { transition: none; } #task-label { animation: none; } }
+  </style>
+</head>
+<body>
+  <button id="bubble" type="button" aria-label="Buka Workspace" title="Workspace">
+    <span id="island-clock">--:--</span>
+    <span id="task-dot" aria-hidden="true" hidden></span>
+    <span id="task-label" hidden></span>
+    <span id="unread-badge" hidden></span>
+    <span id="offline-dot" aria-label="Offline" hidden></span>
+  </button>
+  <script type="module" src="/src/bubble.ts"></script>
+</body>
+</html>

@@ -73,28 +73,60 @@ export default function App() {
   if (!me) return <Spinner />;
 
   const quickCreate = me.role !== 'member';
+  const activeView = nav.view === 'task' || nav.view === 'create' ? 'tasks' : nav.view;
+  const initials = me.user.display_name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? '').join('').toUpperCase();
   return (
-    <div className="flex h-full flex-col">
-      <div className="min-h-0 flex-1">
-        {nav.view === 'home' && <Home me={me} go={go} quickCreate={quickCreate} onMe={setMe} />}
-        {nav.view === 'tasks' && <TaskList me={me} go={go} />}
-        {nav.view === 'task' && nav.id && <TaskDetailView key={nav.id} id={nav.id} me={me} onBack={back} />}
-        {nav.view === 'create' && (quickCreate ? <CreateTask onBack={back} onCreated={(id) => { setStack([]); setNav({ view: 'task', id }); }} /> : <TaskList me={me} go={go} />)}
-        {nav.view === 'notifications' && <Notifications go={go} onMe={setMe} />}
-        {nav.view === 'settings' && <SettingsScreen settings={settings} onSettings={setSettings} />}
-      </div>
-      <nav aria-label="Navigasi utama" className="grid grid-cols-4 border-t border-line bg-surface">
-        {TABS.map((t) => {
-          const active = nav.view === t.view || (t.view === 'tasks' && (nav.view === 'task' || nav.view === 'create'));
-          return (
-            <button key={t.view} onClick={() => tab(t.view)} aria-current={active ? 'page' : undefined}
-              className={`flex flex-col items-center py-1.5 text-[11px] ${active ? 'font-semibold text-primary' : 'text-muted'}`}>
-              <span aria-hidden className="text-base leading-none">{t.icon}</span>{t.label}
-              {t.view === 'notifications' && me.stats.unread > 0 && <span className="sr-only"> {me.stats.unread} baru</span>}
-            </button>
-          );
-        })}
-      </nav>
+    <div className="app-shell">
+      <aside className="app-sidebar">
+        <div className="brand-lockup">
+          <div className="brand-mark">W</div>
+          <div className="brand-copy"><strong>workspace</strong><span>DESKTOP</span></div>
+        </div>
+        <div className="workspace-switcher">
+          <div className="workspace-avatar">{me.workspace.name.slice(0, 1).toUpperCase()}</div>
+          <div className="workspace-meta"><strong>{me.workspace.name}</strong><span>{me.role === 'member' ? 'Member workspace' : 'Workspace manager'}</span></div>
+          <span className="switcher-chevron">⌄</span>
+        </div>
+        <div className="sidebar-label">MENU UTAMA</div>
+        <nav className="sidebar-nav" aria-label="Navigasi utama">
+          {TABS.map((t) => {
+            const active = activeView === t.view;
+            return (
+              <button key={t.view} onClick={() => tab(t.view)} aria-current={active ? 'page' : undefined}
+                className={`sidebar-link ${active ? 'active' : ''}`}>
+                <span className="sidebar-icon" aria-hidden>{t.icon}</span>
+                <span>{t.label}</span>
+                {t.view === 'notifications' && me.stats.unread > 0 && <span className="sidebar-count">{me.stats.unread > 99 ? '99+' : me.stats.unread}</span>}
+              </button>
+            );
+          })}
+        </nav>
+        <div className="sidebar-spacer" />
+        <div className="sidebar-help"><span className="help-icon">?</span><div><strong>Butuh bantuan?</strong><span>Buka workspace web untuk panduan.</span><button onClick={() => ipc.openWeb().catch(() => {})}>Pusat bantuan ↗</button></div></div>
+        <div className="sidebar-profile">
+          <div className="profile-avatar">{initials || 'U'}</div>
+          <div className="profile-meta"><strong>{me.user.display_name}</strong><span>{me.user.email}</span></div>
+          <button className="profile-more" title="Pengaturan" onClick={() => tab('settings')}>···</button>
+        </div>
+      </aside>
+      <main className="app-main">
+        <div className="window-chrome" data-tauri-drag-region>
+          <div className="chrome-context" data-tauri-drag-region><span className="chrome-dot" /><span data-tauri-drag-region>Workspace Desktop</span><span className="chrome-separator">/</span><span className="chrome-current" data-tauri-drag-region>{TABS.find((t) => t.view === activeView)?.label ?? 'Detail task'}</span></div>
+          <div className="chrome-actions">
+            <span className="connection-state"><i /> Terhubung</span>
+            <button className="window-control" aria-label="Minimize" title="Minimize" onClick={() => ipc.panelMinimize().catch(() => {})}>−</button>
+            <button className="window-control window-control-close" aria-label="Tutup panel" title="Tutup panel" onClick={() => ipc.panelClose().catch(() => {})}>×</button>
+          </div>
+        </div>
+        <div className="main-content">
+          {nav.view === 'home' && <Home me={me} go={go} quickCreate={quickCreate} onMe={setMe} />}
+          {nav.view === 'tasks' && <TaskList me={me} go={go} />}
+          {nav.view === 'task' && nav.id && <TaskDetailView key={nav.id} id={nav.id} me={me} onBack={back} />}
+          {nav.view === 'create' && (quickCreate ? <CreateTask onBack={back} onCreated={(id) => { setStack([]); setNav({ view: 'task', id }); }} /> : <TaskList me={me} go={go} />)}
+          {nav.view === 'notifications' && <Notifications go={go} onMe={setMe} />}
+          {nav.view === 'settings' && <SettingsScreen settings={settings} onSettings={setSettings} />}
+        </div>
+      </main>
     </div>
   );
 }

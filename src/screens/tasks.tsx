@@ -31,14 +31,14 @@ export function Home({ me, go, quickCreate, onMe }: { me: Me; go: Go; quickCreat
   const items = tasks.data?.items ?? [];
   const upcoming = items.find((t) => t.due_at);
   const stat = (label: string, n: number, warn = false) => (
-    <div className="card text-center"><div className={`text-lg font-semibold ${warn && n > 0 ? 'text-bad' : ''}`}>{n}</div><div className="text-[11px] text-muted">{label}</div></div>
+    <div className={`card dashboard-stat ${warn && n > 0 ? 'is-warning' : ''}`}><div className="stat-number">{n}</div><div className="stat-label">{label}</div></div>
   );
   return (
     <div className="flex h-full flex-col">
-      <Header title={`Workspace · ${me.workspace.name}`} right={<button className="btn btn-sm" onClick={() => ipc.panelClose().catch(() => {})} aria-label="Tutup panel">✕</button>} />
+      <Header title={`Ringkasan aktivitas`} />
       <div className="scroll min-h-0 flex-1 space-y-3 p-3">
-        <p className="text-base font-semibold">Halo, {me.user.display_name} <span className="badge ml-1 text-muted">{me.role}</span></p>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="dashboard-greeting"><div><span className="eyebrow">RINGKASAN WORKSPACE</span><p className="greeting-title">Selamat datang, {me.user.display_name.split(' ')[0]} <span className="badge ml-1 text-muted">{me.role}</span></p><p className="greeting-subtitle">Berikut hal yang perlu kamu perhatikan hari ini.</p></div><div className="today-chip"><span>●</span> Hari ini</div></div>
+        <div className="grid grid-cols-3 gap-3">
           {stat('Task aktif', me.stats.open)}{stat('Terlambat', me.stats.overdue, true)}{mgr ? stat('Perlu review', me.stats.in_review) : stat('Revisi', me.stats.revision)}
         </div>
         <section aria-label="My Tasks" className="space-y-2">

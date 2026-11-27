@@ -81,6 +81,7 @@ pub fn run() {
             commands::test_shortcut,
             commands::panel_open,
             commands::panel_close,
+            commands::panel_minimize,
             commands::panel_mode,
             commands::bubble_toggle,
             commands::bubble_set_visible,

@@ -4,9 +4,14 @@ import { ErrorBox, Field, Header, Info, useBusy, Confirm } from '../ui';
 import { ShortcutEditor } from './misc';
 
 const Shell = ({ title, children }: { title: string; children: React.ReactNode }) => (
-  <div className="flex h-full flex-col">
-    <Header title={title} right={<button className="btn btn-sm" aria-label="Tutup" onClick={() => ipc.panelClose().catch(() => {})}>✕</button>} />
-    <div className="scroll min-h-0 flex-1 space-y-3 p-4">{children}</div>
+  <div className="auth-screen">
+    <section className="auth-panel">
+      <Header title={title} right={<div className="flex items-center gap-1">
+        <button className="window-control" aria-label="Minimize" title="Minimize" onClick={() => ipc.panelMinimize().catch(() => {})}>−</button>
+        <button className="window-control window-control-close" aria-label="Tutup" title="Tutup" onClick={() => ipc.panelClose().catch(() => {})}>×</button>
+      </div>} />
+      <div className="auth-content scroll">{children}</div>
+    </section>
   </div>
 );
 const Logo = () => <div aria-hidden className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-2xl font-bold text-white">W</div>;

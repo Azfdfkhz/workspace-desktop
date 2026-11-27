@@ -238,10 +238,16 @@ impl AppState {
 
     pub fn bubble_payload(&self) -> Value {
         let phase = self.phase();
+        let me = self.me.lock().unwrap();
+        let stats = me.as_ref().and_then(|value| value.get("stats"));
+        let active_tasks = stats.and_then(|value| value.get("open")).and_then(Value::as_u64).unwrap_or(0);
+        let overdue_tasks = stats.and_then(|value| value.get("overdue")).and_then(Value::as_u64).unwrap_or(0);
         json!({
             "locked": phase == "locked" || phase == "setup",
             "offline": self.offline.load(Ordering::SeqCst),
             "unread": self.unread.load(Ordering::SeqCst),
+            "activeTasks": active_tasks,
+            "overdueTasks": overdue_tasks,
             "phase": phase,
         })
     }

@@ -462,6 +462,12 @@ pub fn panel_open(app: AppHandle, view: Option<String>, id: Option<String>) -> C
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub fn panel_minimize(app: AppHandle) -> Value {
+    windows::minimize_panel(&app);
+    json!({})
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub fn panel_close(app: AppHandle) -> Value {
     windows::close_panel(&app);
     json!({})

@@ -9,11 +9,12 @@ use tauri::{
 };
 
 static MOVE_GEN: AtomicU64 = AtomicU64::new(0);
-const PANEL_W: f64 = 380.0;
-const PANEL_H: f64 = 580.0;
-const AUTH_W: f64 = 420.0;
-const AUTH_H: f64 = 640.0;
-const BUBBLE: f64 = 64.0;
+const PANEL_W: f64 = 1040.0;
+const PANEL_H: f64 = 720.0;
+const AUTH_W: f64 = 480.0;
+const AUTH_H: f64 = 680.0;
+const BUBBLE_W: f64 = 220.0;
+const BUBBLE_H: f64 = 64.0;
 
 pub fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
     let st = app.state::<AppState>();
@@ -23,7 +24,7 @@ pub fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
     };
     let win = WebviewWindowBuilder::new(app, "bubble", WebviewUrl::App("bubble.html".into()))
         .title("Workspace")
-        .inner_size(BUBBLE, BUBBLE)
+        .inner_size(BUBBLE_W, BUBBLE_H)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -39,7 +40,11 @@ pub fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
         monitors.iter().any(|m| {
             let (mx, my) = (m.position().x, m.position().y);
             let (mw, mh) = (m.size().width as i32, m.size().height as i32);
-            p.x >= mx && p.y >= my && p.x < mx + mw - 20 && p.y < my + mh - 20
+            let scale = m.scale_factor();
+            p.x >= mx
+                && p.y >= my
+                && p.x + (BUBBLE_W * scale) as i32 <= mx + mw
+                && p.y + (BUBBLE_H * scale) as i32 <= my + mh
         })
     };
     let pos = match saved {
@@ -47,7 +52,7 @@ pub fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
         _ => app.primary_monitor().ok().flatten().map(|m| {
             let sc = m.scale_factor();
             Pos {
-                x: m.position().x + m.size().width as i32 - (96.0 * sc) as i32,
+                x: m.position().x + m.size().width as i32 - (BUBBLE_W * sc + 24.0 * sc) as i32,
                 y: m.position().y + m.size().height as i32 - (180.0 * sc) as i32,
             }
         }),
@@ -129,13 +134,21 @@ pub fn open_panel(app: &AppHandle, nav: Option<(String, Option<String>)>) -> tau
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
-        .resizable(false)
+        .resizable(true)
+        .min_inner_size(480.0, 560.0)
         .visible(false)
         .build()?;
     apply_mode(app, if auth { "auth" } else { "dock" });
     win.show()?;
     let _ = win.set_focus();
     Ok(())
+}
+
+/// Hide the panel without destroying its webview or session state.
+pub fn minimize_panel(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("panel") {
+        let _ = w.hide();
+    }
 }
 
 pub fn close_panel(app: &AppHandle) {

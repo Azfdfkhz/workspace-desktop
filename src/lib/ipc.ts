@@ -79,6 +79,7 @@ export const ipc = {
   setShortcuts: (shortcuts: Settings['shortcuts']) => call<{ results: { action: string; ok: boolean; error?: string }[] }>('set_shortcuts', { shortcuts }),
   testShortcut: (key: string) => call<{ ok: boolean; error?: string }>('test_shortcut', { key }),
   panelClose: () => call<object>('panel_close'),
+  panelMinimize: () => call<object>('panel_minimize'),
   panelMode: (mode: 'auth' | 'dock') => call<object>('panel_mode', { mode }),
   reloadInterface: () => call<object>('reload_interface'),
   restartApp: () => call<object>('restart_app'),
