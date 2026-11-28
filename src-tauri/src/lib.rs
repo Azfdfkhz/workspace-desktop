@@ -82,6 +82,7 @@ pub fn run() {
             commands::panel_open,
             commands::panel_close,
             commands::panel_minimize,
+            commands::island_resize,
             commands::panel_mode,
             commands::bubble_toggle,
             commands::bubble_set_visible,

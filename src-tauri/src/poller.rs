@@ -81,6 +81,43 @@ pub async fn poll_once(app: &AppHandle) -> bool {
             .show();
     }
     let _ = app.emit("notifications-updated", json!({ "unread": unread }));
+    // Refresh task stats for the Dynamic Island (also stores `me`, updates unread, broadcasts).
+    let ok = match api::fetch_me(app).await {
+        Ok(me) => {
+            refresh_next_due(app, &me).await;
+            true
+        }
+        Err(e) => e.code != "network",
+    };
     broadcast(app, &st);
-    true
+    ok
+}
+
+/// Nearest upcoming deadline among the user's own unfinished tasks (timestamp only, no titles).
+/// Skipped when there are no active tasks, so an idle workspace costs no extra request.
+async fn refresh_next_due(app: &AppHandle, me: &serde_json::Value) {
+    let st = app.state::<AppState>();
+    if me["stats"]["open"].as_u64().unwrap_or(0) == 0 {
+        *st.next_due.lock().unwrap() = None;
+        return;
+    }
+    let Ok(v) = api::authed(app, "GET", "/api/desktop/tasks?scope=mine&limit=50", None).await else {
+        return; // keep last-known value (PRD FR-05 rule 5)
+    };
+    let mut best: Option<String> = None;
+    if let Some(items) = v["items"].as_array() {
+        for it in items {
+            let status = it["status"].as_str().unwrap_or("");
+            if status == "completed" || status == "cancelled" || it["overdue"].as_bool() == Some(true) {
+                continue;
+            }
+            if let Some(d) = it["due_at"].as_str() {
+                // Backend returns uniformly formatted ISO-8601, so string order is time order.
+                if best.as_deref().map_or(true, |b| d < b) {
+                    best = Some(d.to_string());
+                }
+            }
+        }
+    }
+    *st.next_due.lock().unwrap() = best;
 }

@@ -406,6 +406,9 @@ pub fn save_settings(app: AppHandle, patch: Value) -> CmdResult<Settings> {
     if let Some(o) = patch.as_object_mut() {
         o.remove("server_url"); // changed only through setup / check_server
         o.remove("shortcuts"); // changed only through set_shortcuts (validated)
+        if let Some(w) = o.get_mut("window").and_then(|w| w.as_object_mut()) {
+            w.retain(|k, _| k == "snap_enabled"); // geometry is owned by Rust (windows.rs)
+        }
     }
     merge(&mut v, &patch);
     let ns: Settings =
@@ -417,6 +420,7 @@ pub fn save_settings(app: AppHandle, patch: Value) -> CmdResult<Settings> {
         windows::set_bubble_visible(&app, ns.bubble_visible);
     }
     let _ = app.emit("settings-changed", &ns);
+    broadcast(&app, &st); // the island re-reads its preferences from the payload
     Ok(ns)
 }
 
@@ -470,6 +474,12 @@ pub fn panel_minimize(app: AppHandle) -> Value {
 #[tauri::command(rename_all = "snake_case")]
 pub fn panel_close(app: AppHandle) -> Value {
     windows::close_panel(&app);
+    json!({})
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn island_resize(app: AppHandle, width: f64, height: f64) -> Value {
+    windows::island_resize(&app, width, height);
     json!({})
 }
 

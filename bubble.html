@@ -5,42 +5,53 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Workspace Dynamic Island</title>
   <style>
-    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, "Segoe UI", Ubuntu, Cantarell, sans-serif; }
     * { box-sizing: border-box; }
     html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; user-select: none; -webkit-user-select: none; }
-    body { display: grid; place-items: center; }
+    /* The window is the capsule + 8px side / 4px top / 12px bottom breathing room for the shadow. */
+    body { display: flex; justify-content: center; align-items: flex-start; padding: 4px 8px 12px; font-variant-numeric: tabular-nums; }
     #bubble {
-      position: relative; display: flex; align-items: center; justify-content: center; gap: 9px;
-      width: 112px; height: 42px; padding: 0 15px; border: 1px solid rgba(255,255,255,.10);
-      border-radius: 999px; background: #090b0a; color: #f5f7f5;
-      box-shadow: 0 7px 24px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.055);
-      cursor: pointer; outline: none; overflow: hidden;
-      transition: width 360ms cubic-bezier(.2,.8,.2,1), height 360ms cubic-bezier(.2,.8,.2,1),
-        background 220ms ease, box-shadow 220ms ease, border-color 220ms ease;
-      -webkit-app-region: no-drag;
+      --ease: cubic-bezier(.2, .8, .2, 1);
+      display: flex; flex-direction: column; justify-content: center; overflow: hidden; cursor: pointer; outline: none;
+      width: max-content; height: 42px; padding: 0 16px; border: 1px solid rgba(255,255,255,.10);
+      border-radius: 21px; background: #090b0a; color: #f5f7f5; white-space: nowrap;
+      box-shadow: 0 4px 14px rgba(0,0,0,.30), inset 0 1px 0 rgba(255,255,255,.055);
+      transition: width 360ms var(--ease), height 360ms var(--ease), border-radius 360ms var(--ease), border-color 220ms ease;
+      font: 650 13px/1 inherit; -webkit-app-region: no-drag;
     }
-    #bubble:hover { border-color: rgba(255,255,255,.2); box-shadow: 0 9px 28px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,255,255,.07); }
-    #bubble.is-expanded { width: 206px; }
-    #bubble.is-locked { width: 126px; }
-    #island-clock { font-size: 13px; line-height: 1; font-weight: 650; letter-spacing: .035em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    #task-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: #80c4a2; margin-left: 1px; }
-    #task-dot.is-overdue { background: #e7a45f; box-shadow: 0 0 9px rgba(231,164,95,.55); }
-    #task-label { min-width: 0; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; font-weight: 550; color: #d6ded9; animation: reveal 260ms ease both; }
-    #unread-badge { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #bd725f; color: white; font-size: 9px; font-weight: 700; }
-    #offline-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: #e0a04f; }
-    [hidden] { display: none !important; }
-    @keyframes reveal { from { opacity: 0; transform: translateX(-5px); } to { opacity: 1; transform: translateX(0); } }
-    @media (prefers-reduced-motion: reduce) { #bubble { transition: none; } #task-label { animation: none; } }
+    #bubble:hover { border-color: rgba(255,255,255,.2); }
+    #bubble:focus-visible { border-color: #80c4a2; box-shadow: 0 0 0 2px rgba(128,196,162,.55); }
+    #bubble.noanim, #bubble.noanim * { transition: none !important; animation: none !important; }
+    #bubble.open { border-radius: 22px; padding: 12px 16px 14px; }
+    .row { display: flex; align-items: center; gap: 9px; height: 40px; }
+    .open .row.top { height: auto; justify-content: space-between; gap: 24px; margin-bottom: 12px; }
+    .clk { font-size: 13px; font-weight: 650; letter-spacing: .035em; }
+    .sep { width: 1px; height: 12px; background: rgba(255,255,255,.18); }
+    .dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: #80c4a2; }
+    .dot.bad { background: #e7a45f; box-shadow: 0 0 9px rgba(231,164,95,.55); }
+    .dot.ring { background: transparent; border: 2px solid #e0a04f; width: 8px; height: 8px; }
+    .seg { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 550; color: #d6ded9; animation: reveal 260ms var(--ease) both; }
+    .seg.bad { color: #f0be86; }
+    .notif { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #bd725f; color: #fff; font-size: 9px; font-weight: 700; animation: reveal 260ms var(--ease) both; }
+    .notif.bare { min-width: 0; width: 8px; height: 8px; padding: 0; }
+    .muted { color: #93a39a; font-weight: 550; font-size: 11px; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+    .cell { padding: 8px 10px; border-radius: 12px; background: rgba(255,255,255,.06); display: flex; flex-direction: column; gap: 5px; min-width: 56px; }
+    .cell b { font-size: 18px; font-weight: 700; line-height: 1; }
+    .cell span { font-size: 10px; color: #93a39a; font-weight: 550; }
+    .cell.bad b { color: #f0be86; }
+    .lines { display: flex; flex-direction: column; gap: 6px; }
+    .line { display: flex; justify-content: space-between; gap: 20px; font-size: 11px; color: #93a39a; font-weight: 550; }
+    .line b { color: #e6ece8; font-weight: 600; }
+    .lock { width: 12px; height: 12px; flex: none; }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    @keyframes reveal { from { opacity: 0; transform: translateX(-5px); } to { opacity: 1; transform: none; } }
+    @media (prefers-reduced-motion: reduce) { #bubble { transition: none; } .seg, .notif { animation: none; } }
   </style>
 </head>
 <body>
-  <button id="bubble" type="button" aria-label="Buka Workspace" title="Workspace">
-    <span id="island-clock">--:--</span>
-    <span id="task-dot" aria-hidden="true" hidden></span>
-    <span id="task-label" hidden></span>
-    <span id="unread-badge" hidden></span>
-    <span id="offline-dot" aria-label="Offline" hidden></span>
-  </button>
+  <div id="bubble" role="button" tabindex="0" aria-label="Buka Workspace"></div>
+  <div id="live" class="sr" role="status" aria-live="polite"></div>
   <script type="module" src="/src/bubble.ts"></script>
 </body>
 </html>

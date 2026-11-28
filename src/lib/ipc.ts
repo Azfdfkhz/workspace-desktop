@@ -27,10 +27,16 @@ export type TaskDetail = TaskSummary & {
 };
 export type Notif = { id: string; event_type: string; title: string; resource_type: string | null; resource_id: string | null; read_at: string | null; created_at: string };
 export type ShortcutCfg = { key: string; enabled: boolean };
+export type IslandSettings = {
+  behavior: 'auto' | 'compact'; show_clock: boolean; show_task_indicator: boolean; show_notification_count: boolean;
+  animation_enabled: boolean; expand_on_hover: boolean; clock_24h: boolean;
+};
+export type WindowSettings = { position: { x: number; y: number } | null; size: { width: number; height: number } | null; snap_enabled: boolean; last_monitor: string | null };
 export type Settings = {
   server_url: string | null; theme: 'system' | 'light' | 'dark'; bubble_pos: { x: number; y: number } | null; bubble_visible: boolean;
   start_expanded: boolean; notif_show_detail: boolean;
   shortcuts: { toggle: ShortcutCfg; quick_create: ShortcutCfg; lock: ShortcutCfg };
+  island: IslandSettings; window: WindowSettings;
 };
 export type AppError = { code: string; message: string; seconds?: number };
 export type View = 'home' | 'tasks' | 'create' | 'notifications' | 'settings' | 'task';
@@ -75,7 +81,7 @@ export const ipc = {
   uploadFile: (task_id: string, path: string) => call<{ version_id: string; file_name: string }>('upload_file', { taskId: task_id, task_id, path }),
   openWeb: (path?: string) => call<object>('open_web', { path: path ?? null }),
   getSettings: () => call<Settings>('get_settings'),
-  saveSettings: (patch: Partial<Settings>) => call<Settings>('save_settings', { patch }),
+  saveSettings: (patch: Partial<Omit<Settings, 'island' | 'window'>> & { island?: Partial<IslandSettings>; window?: { snap_enabled: boolean } }) => call<Settings>('save_settings', { patch }),
   setShortcuts: (shortcuts: Settings['shortcuts']) => call<{ results: { action: string; ok: boolean; error?: string }[] }>('set_shortcuts', { shortcuts }),
   testShortcut: (key: string) => call<{ ok: boolean; error?: string }>('test_shortcut', { key }),
   panelClose: () => call<object>('panel_close'),

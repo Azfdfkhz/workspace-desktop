@@ -126,6 +126,7 @@ pub async fn clear_session(app: &AppHandle) {
     *st.me.lock().unwrap() = None;
     st.unread.store(0, Ordering::SeqCst);
     st.seeded.store(false, Ordering::SeqCst);
+    *st.next_due.lock().unwrap() = None;
     st.notified.lock().unwrap().clear();
     broadcast(app, &st);
 }
@@ -196,6 +197,7 @@ pub fn store_me(st: &AppState, me: &Value) {
         st.unread.store(u as u32, Ordering::SeqCst);
     }
     *st.me.lock().unwrap() = Some(me.clone());
+    st.last_updated.store(crate::state::now(), Ordering::SeqCst);
 }
 
 pub async fn fetch_me(app: &AppHandle) -> CmdResult<Value> {

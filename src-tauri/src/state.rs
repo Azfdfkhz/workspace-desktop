@@ -3,7 +3,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
@@ -84,6 +84,59 @@ pub struct Pos {
     pub y: i32,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Size {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Dynamic Island preferences (PRD FR-07). Every field defaults, so an old settings.json stays valid.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IslandCfg {
+    /// "auto" | "compact"
+    pub behavior: String,
+    pub show_clock: bool,
+    pub show_task_indicator: bool,
+    pub show_notification_count: bool,
+    pub animation_enabled: bool,
+    pub expand_on_hover: bool,
+    pub clock_24h: bool,
+}
+impl Default for IslandCfg {
+    fn default() -> Self {
+        IslandCfg {
+            behavior: "auto".into(),
+            show_clock: true,
+            show_task_indicator: true,
+            show_notification_count: true,
+            animation_enabled: true,
+            expand_on_hover: true,
+            clock_24h: true,
+        }
+    }
+}
+
+/// Panel geometry in physical pixels (PRD FR-02C). Written by Rust only.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowCfg {
+    pub position: Option<Pos>,
+    pub size: Option<Size>,
+    pub snap_enabled: bool,
+    pub last_monitor: Option<String>,
+}
+impl Default for WindowCfg {
+    fn default() -> Self {
+        WindowCfg {
+            position: None,
+            size: None,
+            snap_enabled: true,
+            last_monitor: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub server_url: Option<String>,
@@ -93,6 +146,8 @@ pub struct Settings {
     pub start_expanded: bool,
     pub notif_show_detail: bool,
     pub shortcuts: ShortcutsCfg,
+    pub island: IslandCfg,
+    pub window: WindowCfg,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -104,6 +159,8 @@ impl Default for Settings {
             start_expanded: false,
             notif_show_detail: false,
             shortcuts: ShortcutsCfg::default(),
+            island: IslandCfg::default(),
+            window: WindowCfg::default(),
         }
     }
 }
@@ -137,6 +194,8 @@ pub struct AppState {
     pub app_unlocked: AtomicBool,
     pub offline: AtomicBool,
     pub unread: AtomicU32,
+    pub last_updated: AtomicI64,
+    pub next_due: Mutex<Option<String>>,
     pub seeded: AtomicBool,
     pub notified: Mutex<HashSet<String>>,
     pub shortcut_results: Mutex<Vec<(String, bool, Option<String>)>>,
@@ -194,6 +253,8 @@ impl AppState {
             app_unlocked: AtomicBool::new(false),
             offline: AtomicBool::new(false),
             unread: AtomicU32::new(0),
+            last_updated: AtomicI64::new(0),
+            next_due: Mutex::new(None),
             seeded: AtomicBool::new(false),
             notified: Mutex::new(HashSet::new()),
             shortcut_results: Mutex::new(Vec::new()),
@@ -236,19 +297,29 @@ impl AppState {
         }
     }
 
+    /// Island payload: counts and one timestamp only (PRD 8.5) - never task titles or tokens.
+    /// Keys stay camelCase for the counts the existing bubble already consumed.
     pub fn bubble_payload(&self) -> Value {
         let phase = self.phase();
-        let me = self.me.lock().unwrap();
-        let stats = me.as_ref().and_then(|value| value.get("stats"));
-        let active_tasks = stats.and_then(|value| value.get("open")).and_then(Value::as_u64).unwrap_or(0);
-        let overdue_tasks = stats.and_then(|value| value.get("overdue")).and_then(Value::as_u64).unwrap_or(0);
+        let stats = if phase == "ready" {
+            self.me.lock().unwrap().as_ref().map(|m| m["stats"].clone())
+        } else {
+            None
+        };
+        let n = |k: &str| stats.as_ref().and_then(|s| s[k].as_u64()).unwrap_or(0);
+        let lu = self.last_updated.load(Ordering::SeqCst);
         json!({
             "locked": phase == "locked" || phase == "setup",
             "offline": self.offline.load(Ordering::SeqCst),
             "unread": self.unread.load(Ordering::SeqCst),
-            "activeTasks": active_tasks,
-            "overdueTasks": overdue_tasks,
+            "activeTasks": n("open"),
+            "overdueTasks": n("overdue"),
+            "inReview": n("in_review"),
+            "revision": n("revision"),
+            "nextDue": if phase == "ready" { self.next_due.lock().unwrap().clone() } else { None },
+            "lastUpdated": if lu > 0 { Some(lu) } else { None },
             "phase": phase,
+            "island": self.settings.lock().unwrap().island.clone(),
         })
     }
 }

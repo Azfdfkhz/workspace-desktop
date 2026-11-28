@@ -4,6 +4,7 @@ import { Setup, Lock, WorkspaceLogin } from './screens/auth';
 import { Home, TaskList, TaskDetailView, CreateTask } from './screens/tasks';
 import { Notifications, SettingsScreen } from './screens/misc';
 import { Spinner } from './ui';
+import { SnapIndicator } from './components/SnapIndicator';
 
 const TABS: { view: View; label: string; icon: string }[] = [
   { view: 'home', label: 'Beranda', icon: '⌂' }, { view: 'tasks', label: 'Task', icon: '☑' },
@@ -28,6 +29,7 @@ export default function App() {
   });
   const [, setStack] = useState<NavTarget[]>([]);
   const [expired, setExpired] = useState(false);
+  const [offline, setOffline] = useState(false);
   const wizardInit = useRef(false);
 
   const load = useCallback(async () => {
@@ -59,6 +61,7 @@ export default function App() {
       on('session-expired', () => { setExpired(true); load().catch(() => {}); }),
       on<NavTarget>('navigate', (t) => { setStack([]); setNav(t); }),
       on<Settings>('settings-changed', (s) => setSettings(s)),
+      on<{ offline: boolean }>('bubble-state', (s) => setOffline(!!s.offline)),
     ];
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') ipc.panelClose().catch(() => {}); };
     window.addEventListener('keydown', key);
@@ -77,6 +80,7 @@ export default function App() {
   const initials = me.user.display_name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? '').join('').toUpperCase();
   return (
     <div className="app-shell">
+      <SnapIndicator />
       <aside className="app-sidebar">
         <div className="brand-lockup">
           <div className="brand-mark">W</div>
@@ -113,7 +117,7 @@ export default function App() {
         <div className="window-chrome" data-tauri-drag-region>
           <div className="chrome-context" data-tauri-drag-region><span className="chrome-dot" /><span data-tauri-drag-region>Workspace Desktop</span><span className="chrome-separator">/</span><span className="chrome-current" data-tauri-drag-region>{TABS.find((t) => t.view === activeView)?.label ?? 'Detail task'}</span></div>
           <div className="chrome-actions">
-            <span className="connection-state"><i /> Terhubung</span>
+            <span className={`connection-state ${offline ? 'is-offline' : ''}`}><i /> {offline ? 'Offline' : 'Terhubung'}</span>
             <button className="window-control" aria-label="Minimize" title="Minimize" onClick={() => ipc.panelMinimize().catch(() => {})}>−</button>
             <button className="window-control window-control-close" aria-label="Tutup panel" title="Tutup panel" onClick={() => ipc.panelClose().catch(() => {})}>×</button>
           </div>

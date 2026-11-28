@@ -162,13 +162,13 @@ button, a, input, select, textarea { outline-offset: 3px; }
 .main-content section[aria-label="My Tasks"] > div:first-child button { color: rgb(var(--c-primary)); font-size: 10px; font-weight: 700; text-decoration: none; }
 .main-content section[aria-label="Notifikasi terbaru"] p { padding: 8px 0; border-bottom: 1px solid rgb(var(--c-line)); color: rgb(var(--c-muted)); }
 .main-content section[aria-label="Upcoming Deadline"] { background: rgb(var(--c-primary-light) / .45); }
-.main-content .flex.gap-2.border-t { padding: 13px 25px; background: transparent; border-color: rgb(var(--c-line)); }
-.main-content .flex.gap-2.border-t .btn { min-height: 39px; }
+.main-content .flex[class~="gap-2"].border-t { padding: 13px 25px; background: transparent; border-color: rgb(var(--c-line)); }
+.main-content .flex[class~="gap-2"].border-t .btn { min-height: 39px; }
 
 /* Task list and detail */
 .main-content input[type="search"] { max-width: 100%; }
-.main-content .flex.gap-1.overflow-x-auto button.badge { min-height: 29px; padding: 0 11px; border-radius: 9px; }
-.main-content .flex.gap-1.overflow-x-auto button[aria-pressed="true"] { background: rgb(var(--c-primary)); color: white; border-color: rgb(var(--c-primary)); }
+.main-content .flex[class~="gap-1"].overflow-x-auto button.badge { min-height: 29px; padding: 0 11px; border-radius: 9px; }
+.main-content .flex[class~="gap-1"].overflow-x-auto button[aria-pressed="true"] { background: rgb(var(--c-primary)); color: white; border-color: rgb(var(--c-primary)); }
 .main-content button.card.w-full { padding: 15px 17px; }
 .main-content button.card.w-full > div:first-child > span:first-child { color: rgb(var(--c-ink)); font-size: 12px; font-weight: 750; }
 .main-content .scroll .space-y-3 > .space-y-1 h2 { font-size: 19px; line-height: 1.35; }
@@ -203,3 +203,15 @@ button, a, input, select, textarea { outline-offset: 3px; }
   .auth-content { padding: 22px; }
   .main-content [role="tablist"].grid { margin-left: 17px; margin-right: 17px; }
 }
+
+/* Smart Snap hints (PRD FR-02B): thin edge glow while dragging near a monitor edge. */
+.snap-hints { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+.snap-edge { position: absolute; opacity: 0; background: rgb(var(--c-primary)); border-radius: 999px; box-shadow: 0 0 14px rgb(var(--c-primary) / .65); transition: opacity 140ms ease; }
+.snap-edge.on { opacity: .95; }
+.snap-left, .snap-right { top: 12px; bottom: 12px; width: 3px; }
+.snap-left { left: 0; } .snap-right { right: 0; }
+.snap-top, .snap-bottom { left: 12px; right: 12px; height: 3px; }
+.snap-top { top: 0; } .snap-bottom { bottom: 0; }
+.connection-state.is-offline { color: rgb(var(--c-warn, 185 133 69)); }
+.connection-state.is-offline i { background: #b98545; }
+@media (prefers-reduced-motion: reduce) { .snap-edge { transition: none; } }

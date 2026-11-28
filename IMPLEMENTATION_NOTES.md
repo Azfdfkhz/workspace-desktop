@@ -21,7 +21,10 @@
 ## Existing Dynamic Island foundation
 The project already contains a separate bubble WebviewWindow with a capsule layout, local clock, activity indicators, and smooth width transitions. This design pass retains that implementation. Its task preview remains a compact count rather than a full interactive preview card.
 
-## Not included in this pass
+## Functional pass (this archive)
+Smart Snap, persistent panel geometry, Dynamic Island settings, and an expanded island summary (with nearest deadline) are now written. See STATUS.md for details and unverified risks.
+
+## Not included in the original design pass (now addressed, see above)
 - Smart Snap to monitor edges/corners.
 - Persistent Workspace panel position and size.
 - User-facing Dynamic Island behavior and position settings.
