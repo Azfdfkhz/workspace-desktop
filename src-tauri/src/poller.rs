@@ -93,22 +93,46 @@ pub async fn poll_once(app: &AppHandle) -> bool {
     ok
 }
 
-/// Nearest upcoming deadline among the user's own unfinished tasks (timestamp only, no titles).
+fn initials(name: &str) -> String {
+    let i: String = name
+        .split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .take(2)
+        .flat_map(|c| c.to_uppercase())
+        .collect();
+    if i.is_empty() { "?".into() } else { i }
+}
+
+/// Island extras from the user's own unfinished tasks: nearest upcoming deadline (timestamp only)
+/// and initials of the people on them. No titles or full names ever reach the island.
 /// Skipped when there are no active tasks, so an idle workspace costs no extra request.
 async fn refresh_next_due(app: &AppHandle, me: &serde_json::Value) {
     let st = app.state::<AppState>();
     if me["stats"]["open"].as_u64().unwrap_or(0) == 0 {
         *st.next_due.lock().unwrap() = None;
+        *st.island_people.lock().unwrap() = (Vec::new(), 0);
         return;
     }
     let Ok(v) = api::authed(app, "GET", "/api/desktop/tasks?scope=mine&limit=50", None).await else {
-        return; // keep last-known value (PRD FR-05 rule 5)
+        return; // keep last-known values (PRD FR-05 rule 5)
     };
     let mut best: Option<String> = None;
+    let mut people: Vec<(String, String)> = Vec::new();
     if let Some(items) = v["items"].as_array() {
         for it in items {
             let status = it["status"].as_str().unwrap_or("");
-            if status == "completed" || status == "cancelled" || it["overdue"].as_bool() == Some(true) {
+            if status == "completed" || status == "cancelled" {
+                continue;
+            }
+            if let Some(list) = it["assignees"].as_array() {
+                for a in list {
+                    let id = a["user_id"].as_str().unwrap_or("");
+                    if !id.is_empty() && !people.iter().any(|(i, _)| i == id) {
+                        people.push((id.to_string(), a["display_name"].as_str().unwrap_or("").to_string()));
+                    }
+                }
+            }
+            if it["overdue"].as_bool() == Some(true) {
                 continue;
             }
             if let Some(d) = it["due_at"].as_str() {
@@ -120,4 +144,6 @@ async fn refresh_next_due(app: &AppHandle, me: &serde_json::Value) {
         }
     }
     *st.next_due.lock().unwrap() = best;
+    let more = people.len().saturating_sub(3) as u32;
+    *st.island_people.lock().unwrap() = (people.iter().take(3).map(|(_, n)| initials(n)).collect(), more);
 }

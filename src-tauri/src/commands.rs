@@ -95,7 +95,7 @@ pub async fn recover_reset(
     security::check_recovery(&st, recovery_code).await?;
     let code = security::set_credentials(&st, new_password).await?; // one-time: new password + fresh code
     st.app_unlocked.store(true, Ordering::SeqCst);
-    st.log("INFO", "password diatur ulang via recovery code");
+    st.log("INFO", "PIN diatur ulang via recovery code");
     broadcast(&app, &st);
     Ok(json!({ "recovery_code": code }))
 }
@@ -264,6 +264,57 @@ pub async fn pick_file(app: AppHandle) -> CmdResult<Value> {
         return Err(CmdError::new("validation", "File melebihi 10 MB"));
     }
     Ok(json!({ "path": path.to_string_lossy(), "name": name, "size": size }))
+}
+
+/// Files/link dropped on the island: validate like `pick_file`, remember them, open the task list.
+/// SubmitWork consumes them (pending_drop) so the user only has to choose the task.
+#[tauri::command(rename_all = "snake_case")]
+pub fn island_drop(app: AppHandle, paths: Vec<String>, link: Option<String>) -> CmdResult<Value> {
+    let st = app.state::<AppState>();
+    ensure_unlocked(&st)?;
+    let mut files: Vec<Value> = Vec::new();
+    let mut skipped = 0u32;
+    for p in paths.iter().take(10) {
+        let path = std::path::PathBuf::from(p);
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let ok_ext = EXTS.contains(&ext_of(&name).as_str());
+        match std::fs::metadata(&path) {
+            Ok(m) if ok_ext && m.is_file() && m.len() <= MAX_UPLOAD => {
+                files.push(json!({ "path": path.to_string_lossy(), "name": name, "size": m.len() }));
+            }
+            _ => skipped += 1,
+        }
+    }
+    let link = link
+        .map(|l| l.trim().to_string())
+        .filter(|l| (l.starts_with("http://") || l.starts_with("https://")) && l.len() <= 2048 && !l.contains(char::is_whitespace));
+    if files.is_empty() && link.is_none() {
+        return Err(CmdError::new(
+            "validation",
+            if skipped > 0 { "File tidak didukung atau melebihi 10 MB" } else { "Tidak ada file atau tautan yang valid" },
+        ));
+    }
+    let n = files.len();
+    let has_link = link.is_some();
+    *st.pending_drop.lock().unwrap() = json!({ "files": files, "link": link });
+    windows::open_panel(&app, Some(("tasks".to_string(), None))).map_err(CmdError::internal)?;
+    let _ = app.emit_to("panel", "drop-pending", json!({}));
+    Ok(json!({ "files": n, "link": has_link, "skipped": skipped }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn pending_drop(st: St<'_>) -> Value {
+    st.pending_drop.lock().unwrap().clone()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn clear_pending_drop(app: AppHandle) -> Value {
+    *app.state::<AppState>().pending_drop.lock().unwrap() = Value::Null;
+    let _ = app.emit_to("panel", "drop-pending", json!({}));
+    json!({})
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -474,6 +525,12 @@ pub fn panel_minimize(app: AppHandle) -> Value {
 #[tauri::command(rename_all = "snake_case")]
 pub fn panel_close(app: AppHandle) -> Value {
     windows::close_panel(&app);
+    json!({})
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn panel_fit(app: AppHandle, height: f64) -> Value {
+    windows::fit_auth(&app, height);
     json!({})
 }
 

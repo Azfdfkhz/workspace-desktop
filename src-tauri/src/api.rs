@@ -127,6 +127,8 @@ pub async fn clear_session(app: &AppHandle) {
     st.unread.store(0, Ordering::SeqCst);
     st.seeded.store(false, Ordering::SeqCst);
     *st.next_due.lock().unwrap() = None;
+    *st.island_people.lock().unwrap() = (Vec::new(), 0);
+    *st.pending_drop.lock().unwrap() = serde_json::Value::Null;
     st.notified.lock().unwrap().clear();
     broadcast(app, &st);
 }

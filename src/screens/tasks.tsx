@@ -221,6 +221,17 @@ function SubmitWork({ task, onBack, onDone }: { task: TaskDetail; onBack: () => 
   const { busy, run } = useBusy();
   const filesRef = useRef(files); filesRef.current = files;
 
+  // Files/link dropped on the Dynamic Island: pick them up once, then clear so they are not attached twice.
+  useEffect(() => {
+    ipc.pendingDrop().then((p) => {
+      if (!p) return;
+      const dropped = p.files ?? [];
+      if (dropped.length) setFiles((cur) => [...cur, ...dropped.filter((f) => !cur.some((x) => x.path === f.path))]);
+      if (p.link) { setLink(p.link); if (!dropped.length) setTab('link'); }
+      ipc.clearPendingDrop().catch(() => {});
+    }).catch(() => {});
+  }, []);
+
   useEffect(() => {
     const p = on<{ path: string; sent: number; total: number }>('upload-progress', (e) => setProgress((cur) => ({ ...cur, [e.path]: e.total ? Math.round((e.sent / e.total) * 100) : 0 })));
     return () => { p.then((f) => f()).catch(() => {}); };

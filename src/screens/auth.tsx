@@ -1,19 +1,37 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ipc, toErr, errMsg, type Me, type Settings } from '../lib/ipc';
-import { ErrorBox, Field, Header, Info, useBusy, Confirm } from '../ui';
+import { ErrorBox, Field, Header, Info, PinInput, useBusy, Confirm } from '../ui';
+import { pinError } from '../lib/pin';
 import { ShortcutEditor } from './misc';
 
-const Shell = ({ title, children }: { title: string; children: React.ReactNode }) => (
-  <div className="auth-screen">
-    <section className="auth-panel">
-      <Header title={title} right={<div className="flex items-center gap-1">
-        <button className="window-control" aria-label="Minimize" title="Minimize" onClick={() => ipc.panelMinimize().catch(() => {})}>−</button>
-        <button className="window-control window-control-close" aria-label="Tutup" title="Tutup" onClick={() => ipc.panelClose().catch(() => {})}>×</button>
-      </div>} />
-      <div className="auth-content scroll">{children}</div>
-    </section>
-  </div>
-);
+const Shell = ({ title, children }: { title: string; children: React.ReactNode }) => {
+  const panel = useRef<HTMLElement>(null);
+  const last = useRef(0);
+  // Transparent window: the page background must not paint a rectangle around the card.
+  useEffect(() => { document.documentElement.classList.add('auth-mode'); return () => document.documentElement.classList.remove('auth-mode'); }, []);
+  // Fit the (fixed-width) auth window to the card: header + content's natural height + 2*20px transparent margin.
+  // Runs after every render (errors/steps change the height); only calls Rust when it really changed.
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      const el = panel.current; const content = el?.querySelector<HTMLElement>('.auth-content'); const head = el?.querySelector<HTMLElement>('header');
+      if (!el || !content) return;
+      const h = Math.ceil((head?.offsetHeight ?? 54) + content.scrollHeight + 2 + 40);
+      if (Math.abs(h - last.current) >= 2) { last.current = h; ipc.panelFit(h).catch(() => {}); }
+    });
+    return () => cancelAnimationFrame(raf);
+  });
+  return (
+    <div className="auth-screen">
+      <section className="auth-panel" ref={panel}>
+        <Header title={title} right={<div className="flex items-center gap-1">
+          <button className="window-control" aria-label="Minimize" title="Minimize" onClick={() => ipc.panelMinimize().catch(() => {})}>−</button>
+          <button className="window-control window-control-close" aria-label="Tutup" title="Tutup" onClick={() => ipc.panelClose().catch(() => {})}>×</button>
+        </div>} />
+        <div className="auth-content scroll">{children}</div>
+      </section>
+    </div>
+  );
+};
 const Logo = () => <div aria-hidden className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-2xl font-bold text-white">W</div>;
 
 /* ---------------- Setup wizard ---------------- */
@@ -30,8 +48,8 @@ export function Setup({ settings, onDone }: { settings: Settings; onDone: () => 
   const checkServer = (e: FormEvent) => { e.preventDefault(); setErr(null); setOk(null);
     run(async () => { try { await ipc.checkServer(url.trim()); setOk('Server terhubung.'); setStep('password'); } catch (x) { setErr(errMsg(x)); } }); };
   const create = (e: FormEvent) => { e.preventDefault(); setErr(null);
-    if (pw.length < 8) return setErr('Password minimal 8 karakter.');
-    if (pw !== pw2) return setErr('Konfirmasi password tidak sama.');
+    const pe = pinError(pw); if (pe) return setErr(pe);
+    if (pw !== pw2) return setErr('Konfirmasi PIN tidak sama.');
     run(async () => { try { const r = await ipc.setupCreatePassword(url.trim(), pw); setCode(r.recovery_code); setPw(''); setPw2(''); setStep('recovery'); } catch (x) { setErr(errMsg(x)); } }); };
 
   return (
@@ -51,16 +69,16 @@ export function Setup({ settings, onDone }: { settings: Settings; onDone: () => 
       )}
       {step === 'password' && (
         <form onSubmit={create} className="space-y-3">
-          <p className="text-muted">Application Password melindungi aplikasi di komputer ini. Tidak dikirim ke server.</p>
-          <Field label="Application Password (min. 8 karakter)" id="pw"><input id="pw" type="password" className="input" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus /></Field>
-          <Field label="Konfirmasi password" id="pw2"><input id="pw2" type="password" className="input" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></Field>
+          <p className="text-muted">PIN melindungi aplikasi di komputer ini. Tidak dikirim ke server.</p>
+          <Field label="PIN (4–8 angka, disarankan 6)" id="pw"><PinInput id="pw" autoComplete="new-password" value={pw} onChange={setPw} autoFocus /></Field>
+          <Field label="Konfirmasi PIN" id="pw2"><PinInput id="pw2" autoComplete="new-password" value={pw2} onChange={setPw2} /></Field>
           <ErrorBox msg={err} />
-          <button className="btn btn-primary w-full" disabled={busy}>{busy ? 'Membuat…' : 'Buat password'}</button>
+          <button className="btn btn-primary w-full" disabled={busy}>{busy ? 'Membuat…' : 'Buat PIN'}</button>
         </form>
       )}
       {step === 'recovery' && (<>
         <h2 className="font-semibold">Recovery Code</h2>
-        <p className="text-muted">Simpan kode ini di tempat aman. Kode hanya ditampilkan sekali dan dipakai bila Anda lupa Application Password.</p>
+        <p className="text-muted">Simpan kode ini di tempat aman. Kode hanya ditampilkan sekali dan dipakai bila Anda lupa PIN.</p>
         <div className="card select-all break-all text-center font-mono text-base tracking-wider" aria-label="Recovery code">{code}</div>
         <label className="flex items-center gap-2"><input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> Saya sudah menyimpan kode ini</label>
         <button className="btn btn-primary w-full" disabled={!saved} onClick={() => { setCode(''); setStep('shortcut'); }}>Lanjut</button>
@@ -94,14 +112,14 @@ export function Lock({ lockoutSeconds, onUnlocked }: { lockoutSeconds: number; o
   const unlock = (e: FormEvent) => { e.preventDefault(); setErr(null);
     run(async () => { try { await ipc.unlock(pw); setPw(''); onUnlocked(); } catch (x) {
       const a = toErr(x); if (a.code === 'locked_out') setLeft(a.seconds ?? 30);
-      setErr(a.code === 'bad_password' ? 'Password salah.' : a.code === 'locked_out' ? 'Terlalu banyak percobaan.' : errMsg(x)); setPw(''); } }); };
+      setErr(a.code === 'bad_password' ? 'PIN salah.' : a.code === 'locked_out' ? 'Terlalu banyak percobaan.' : errMsg(x)); setPw(''); } }); };
   const recover = (e: FormEvent) => { e.preventDefault(); setErr(null);
-    if (np.length < 8) return setErr('Password baru minimal 8 karakter.');
-    if (np !== np2) return setErr('Konfirmasi password tidak sama.');
+    const pe = pinError(np); if (pe) return setErr(pe);
+    if (np !== np2) return setErr('Konfirmasi PIN tidak sama.');
     run(async () => { try { const r = await ipc.recoverReset(rc.trim(), np); setNewCode(r.recovery_code); } catch (x) { setErr(errMsg(x)); } }); };
 
   if (newCode) return (
-    <Shell title="Password diganti"><Logo />
+    <Shell title="PIN diganti"><Logo />
       <p className="text-muted">Recovery Code lama sudah tidak berlaku. Simpan kode baru ini:</p>
       <div className="card select-all break-all text-center font-mono text-base">{newCode}</div>
       <button className="btn btn-primary w-full" onClick={() => { setNewCode(null); onUnlocked(); }}>Saya sudah menyimpannya</button>
@@ -111,22 +129,22 @@ export function Lock({ lockoutSeconds, onUnlocked }: { lockoutSeconds: number; o
     <Shell title="Workspace terkunci"><Logo />
       {mode === 'pw' ? (
         <form onSubmit={unlock} className="space-y-3">
-          <Field label="Application Password" id="lpw"><input id="lpw" type="password" className="input" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus disabled={left > 0} autoComplete="current-password" /></Field>
+          <Field label="PIN" id="lpw"><PinInput id="lpw" free value={pw} onChange={setPw} autoFocus disabled={left > 0} autoComplete="current-password" /></Field>
           <ErrorBox msg={err} />
           {left > 0 && <p role="status" className="text-center text-warn">⏱ Coba lagi dalam {left} detik.</p>}
           <button className="btn btn-primary w-full" disabled={busy || left > 0 || !pw}>Buka kunci</button>
-          <button type="button" className="w-full text-xs text-primary underline" onClick={() => { setMode('recover'); setErr(null); }}>Lupa password? Gunakan Recovery Code</button>
+          <button type="button" className="w-full text-xs text-primary underline" onClick={() => { setMode('recover'); setErr(null); }}>Lupa PIN? Gunakan Recovery Code</button>
         </form>
       ) : (
         <form onSubmit={recover} className="space-y-3">
           <Field label="Recovery Code" id="rc"><input id="rc" className="input font-mono" value={rc} onChange={(e) => setRc(e.target.value)} autoFocus /></Field>
-          <Field label="Password baru (min. 8)" id="np"><input id="np" type="password" className="input" value={np} onChange={(e) => setNp(e.target.value)} autoComplete="new-password" /></Field>
-          <Field label="Konfirmasi password baru" id="np2"><input id="np2" type="password" className="input" value={np2} onChange={(e) => setNp2(e.target.value)} autoComplete="new-password" /></Field>
+          <Field label="PIN baru (4–8 angka)" id="np"><PinInput id="np" value={np} onChange={setNp} autoComplete="new-password" /></Field>
+          <Field label="Konfirmasi PIN baru" id="np2"><PinInput id="np2" value={np2} onChange={setNp2} autoComplete="new-password" /></Field>
           <ErrorBox msg={err} />
-          <button className="btn btn-primary w-full" disabled={busy}>Atur ulang password</button>
+          <button className="btn btn-primary w-full" disabled={busy}>Atur ulang PIN</button>
           <button type="button" className="w-full text-xs text-muted underline" onClick={() => { setMode('pw'); setErr(null); }}>Kembali</button>
           {!confirmReset ? <button type="button" className="w-full text-xs text-bad underline" onClick={() => setConfirmReset(true)}>Recovery Code hilang? Reset aplikasi lokal</button>
-            : <Confirm text="Ini menghapus password, recovery code, dan pengaturan lokal. Data di server tidak terhapus; Anda tetap perlu login Workspace." yesLabel="Reset lokal"
+            : <Confirm text="Ini menghapus PIN, recovery code, dan pengaturan lokal. Data di server tidak terhapus; Anda tetap perlu login Workspace." yesLabel="Reset lokal"
                 onNo={() => setConfirmReset(false)} onYes={() => { ipc.resetLocal().then(onUnlocked).catch((x) => setErr(errMsg(x))); }} />}
         </form>
       )}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Priority, Status } from './lib/ipc';
 import { errMsg } from './lib/ipc';
+import { PIN_MAX, digitsOnly } from './lib/pin';
 
 export const STATUS_LABEL: Record<Status, string> = {
   not_started: 'Belum dimulai', todo: 'To Do', in_progress: 'In Progress', in_review: 'In Review', revision: 'Revisi', completed: 'Selesai', cancelled: 'Dibatalkan',
@@ -87,5 +88,16 @@ export function Header({ title, onBack, right }: { title: string; onBack?: () =>
       <h1 data-tauri-drag-region className="flex-1 truncate text-sm font-semibold">{title}</h1>
       {right}
     </header>
+  );
+}
+
+/** Numeric PIN field. `free` (unlock only) keeps any characters so a legacy password can still be typed. */
+export function PinInput({ id, value, onChange, autoComplete = 'off', autoFocus, disabled, free }: {
+  id: string; value: string; onChange: (v: string) => void; autoComplete?: string; autoFocus?: boolean; disabled?: boolean; free?: boolean;
+}) {
+  return (
+    <input id={id} type="password" inputMode="numeric" className="input pin-input" placeholder="••••" autoComplete={autoComplete}
+      autoFocus={autoFocus} disabled={disabled} maxLength={free ? undefined : PIN_MAX} value={value}
+      onChange={(e) => onChange(free ? e.target.value : digitsOnly(e.target.value))} />
   );
 }

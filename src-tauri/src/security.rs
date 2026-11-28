@@ -1,4 +1,4 @@
-//! Application Password + Recovery Code (Argon2id, hashes only) with persistent rate limiting.
+//! Application PIN (4-8 digits) + Recovery Code (Argon2id, hashes only) with persistent rate limiting.
 use crate::state::{now, AppState, CmdError, CmdResult};
 use argon2::password_hash::{
     rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
@@ -6,7 +6,8 @@ use argon2::password_hash::{
 use argon2::Argon2;
 use rand::Rng;
 
-pub const MIN_PASSWORD: usize = 8;
+pub const PIN_MIN: usize = 4;
+pub const PIN_MAX: usize = 8;
 
 pub fn hash_sync(secret: &str) -> CmdResult<String> {
     let salt = SaltString::generate(&mut OsRng);
@@ -123,7 +124,7 @@ pub async fn check_password(st: &AppState, password: String) -> CmdResult<()> {
         on_success(st);
         Ok(())
     } else {
-        Err(on_failure(st, "Password"))
+        Err(on_failure(st, "PIN"))
     }
 }
 
@@ -147,14 +148,31 @@ pub async fn check_recovery(st: &AppState, code: String) -> CmdResult<()> {
     }
 }
 
+/// The Application Password is now a numeric PIN. Only *new* PINs are validated here; `check_password`
+/// accepts any string so a legacy (non-numeric) password still unlocks until it is changed.
 pub fn validate_new_password(p: &str) -> CmdResult<()> {
-    if p.chars().count() < MIN_PASSWORD {
+    let n = p.chars().count();
+    if !p.chars().all(|c| c.is_ascii_digit()) || !(PIN_MIN..=PIN_MAX).contains(&n) {
         return Err(CmdError::new(
             "validation",
-            format!("Password minimal {MIN_PASSWORD} karakter"),
+            format!("PIN harus {PIN_MIN}-{PIN_MAX} angka"),
+        ));
+    }
+    if is_weak_pin(p) {
+        return Err(CmdError::new(
+            "validation",
+            "PIN terlalu mudah ditebak (angka berulang atau berurutan)",
         ));
     }
     Ok(())
+}
+
+/// Rejects 0000 / 1111 and straight sequences like 1234 or 9876.
+fn is_weak_pin(p: &str) -> bool {
+    let d: Vec<i32> = p.bytes().map(|b| (b as i32) - (b'0' as i32)).collect();
+    d.windows(2).all(|w| w[0] == w[1])
+        || d.windows(2).all(|w| w[1] - w[0] == 1)
+        || d.windows(2).all(|w| w[0] - w[1] == 1)
 }
 
 /// Stores a new password + fresh recovery code. Returns the plaintext code (shown once).

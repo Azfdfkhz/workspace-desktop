@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ipc, on, type Me, type NavTarget, type Phase, type Settings, type View } from './lib/ipc';
+import { ipc, on, type Me, type NavTarget, type PendingDrop, type Phase, type Settings, type View } from './lib/ipc';
 import { Setup, Lock, WorkspaceLogin } from './screens/auth';
 import { Home, TaskList, TaskDetailView, CreateTask } from './screens/tasks';
 import { Notifications, SettingsScreen } from './screens/misc';
@@ -30,6 +30,7 @@ export default function App() {
   const [, setStack] = useState<NavTarget[]>([]);
   const [expired, setExpired] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [pending, setPending] = useState<PendingDrop>(null);
   const wizardInit = useRef(false);
 
   const load = useCallback(async () => {
@@ -62,7 +63,9 @@ export default function App() {
       on<NavTarget>('navigate', (t) => { setStack([]); setNav(t); }),
       on<Settings>('settings-changed', (s) => setSettings(s)),
       on<{ offline: boolean }>('bubble-state', (s) => setOffline(!!s.offline)),
+      on('drop-pending', () => { ipc.pendingDrop().then(setPending).catch(() => {}); }),
     ];
+    ipc.pendingDrop().then(setPending).catch(() => {}); // a drop on the island may have created this window
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') ipc.panelClose().catch(() => {}); };
     window.addEventListener('keydown', key);
     return () => { window.removeEventListener('keydown', key); un.forEach((p) => p.then((f) => f()).catch(() => {})); };
@@ -122,6 +125,12 @@ export default function App() {
             <button className="window-control window-control-close" aria-label="Tutup panel" title="Tutup panel" onClick={() => ipc.panelClose().catch(() => {})}>×</button>
           </div>
         </div>
+        {pending && ((pending.files?.length ?? 0) > 0 || pending.link) && (
+          <div className="drop-banner" role="status">
+            <span>📎 Dari island: {[pending.files?.length ? `${pending.files.length} file` : '', pending.link ? 'tautan' : ''].filter(Boolean).join(' + ')} siap dilampirkan. Buka task, lalu tekan <b>Submit Work</b>.</span>
+            <button className="btn btn-sm" onClick={() => ipc.clearPendingDrop().catch(() => {})}>Batal</button>
+          </div>
+        )}
         <div className="main-content">
           {nav.view === 'home' && <Home me={me} go={go} quickCreate={quickCreate} onMe={setMe} />}
           {nav.view === 'tasks' && <TaskList me={me} go={go} />}

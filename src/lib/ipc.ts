@@ -32,6 +32,7 @@ export type IslandSettings = {
   animation_enabled: boolean; expand_on_hover: boolean; clock_24h: boolean;
 };
 export type WindowSettings = { position: { x: number; y: number } | null; size: { width: number; height: number } | null; snap_enabled: boolean; last_monitor: string | null };
+export type PendingDrop = { files?: { path: string; name: string; size: number }[]; link?: string | null } | null;
 export type Settings = {
   server_url: string | null; theme: 'system' | 'light' | 'dark'; bubble_pos: { x: number; y: number } | null; bubble_visible: boolean;
   start_expanded: boolean; notif_show_detail: boolean;
@@ -86,6 +87,9 @@ export const ipc = {
   testShortcut: (key: string) => call<{ ok: boolean; error?: string }>('test_shortcut', { key }),
   panelClose: () => call<object>('panel_close'),
   panelMinimize: () => call<object>('panel_minimize'),
+  pendingDrop: () => call<PendingDrop>('pending_drop'),
+  clearPendingDrop: () => call<object>('clear_pending_drop'),
+  panelFit: (height: number) => call<object>('panel_fit', { height }),
   panelMode: (mode: 'auth' | 'dock') => call<object>('panel_mode', { mode }),
   reloadInterface: () => call<object>('reload_interface'),
   restartApp: () => call<object>('restart_app'),

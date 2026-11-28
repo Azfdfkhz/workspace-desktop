@@ -6,7 +6,7 @@
 //!   quit      -> handled in commands::quit_app (ends the Workspace session).
 use crate::state::{AppState, Pos, Size};
 use serde_json::json;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::time::Duration;
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl,
@@ -19,11 +19,17 @@ static PANEL_GEN: AtomicU64 = AtomicU64::new(0);
 static PANEL_MODE: AtomicU8 = AtomicU8::new(0);
 /// Last snap hint sent to the panel (bitmask L=1 R=2 T=4 B=8) so we only emit on change.
 static SNAP_HINT: AtomicU8 = AtomicU8::new(0);
+/// The auth window stays hidden until the frontend reported its content height (no size flash).
+static AUTH_PENDING_SHOW: AtomicBool = AtomicBool::new(false);
 
 const PANEL_W: f64 = 1040.0;
 const PANEL_H: f64 = 720.0;
-const AUTH_W: f64 = 480.0;
-const AUTH_H: f64 = 680.0;
+/// Auth window = 420px card + 20px transparent margin per side (room for the card shadow);
+/// the height is refined by `fit_auth` to the card's content.
+const AUTH_W: f64 = 460.0;
+const AUTH_H: f64 = 420.0;
+const AUTH_MIN_H: f64 = 260.0;
+const AUTH_MAX_H: f64 = 760.0;
 const MIN_W: f64 = 480.0;
 const MIN_H: f64 = 560.0;
 /// Initial island window (logical px); the island frontend resizes it to fit its content.
@@ -134,9 +140,12 @@ pub fn island_resize(app: &AppHandle, width: f64, height: f64) {
     let Some(w) = app.get_webview_window("bubble") else {
         return;
     };
-    let width = width.clamp(60.0, 480.0);
+    let mut width = width.clamp(60.0, 760.0);
     let height = height.clamp(24.0, 240.0);
     let sc = w.scale_factor().unwrap_or(1.0);
+    if let Ok(Some(m)) = w.current_monitor() {
+        width = width.min(m.size().width as f64 / sc - 16.0);
+    }
     let (nw, nh) = ((width * sc).round() as i32, (height * sc).round() as i32);
     let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) else {
         let _ = w.set_size(LogicalSize::new(width, height));
@@ -201,11 +210,12 @@ pub fn open_panel(app: &AppHandle, nav: Option<(String, Option<String>)>) -> tau
     let win = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App(url.into()))
         .title("Workspace")
         .inner_size(w, h)
-        .min_inner_size(MIN_W, MIN_H)
+        .min_inner_size(if auth { AUTH_W } else { MIN_W }, if auth { AUTH_MIN_H } else { MIN_H })
+        .resizable(true) // never lock: a non-resizable GTK window can ignore later set_size calls
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
-        .resizable(true)
+        .transparent(true) // auth screens are a floating card; the dock UI paints its own opaque background
         .visible(false)
         .build()?;
 
@@ -221,8 +231,23 @@ pub fn open_panel(app: &AppHandle, nav: Option<(String, Option<String>)>) -> tau
     });
 
     apply_mode(app, if auth { "auth" } else { "dock" });
-    win.show()?;
-    let _ = win.set_focus();
+    if auth {
+        // Shown by `fit_auth` as soon as the card height is known; 700 ms fallback if it never reports.
+        AUTH_PENDING_SHOW.store(true, Ordering::SeqCst);
+        let a2 = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            if AUTH_PENDING_SHOW.swap(false, Ordering::SeqCst) {
+                if let Some(w) = a2.get_webview_window("panel") {
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            }
+        });
+    } else {
+        win.show()?;
+        let _ = win.set_focus();
+    }
     Ok(())
 }
 
@@ -274,10 +299,15 @@ pub fn apply_mode(app: &AppHandle, mode: &str) {
         return;
     }
     if want == 1 {
+        // Fixed-width card: the frontend reports its content height (panel_fit), no manual resize.
+        let _ = panel.set_resizable(true);
+        let _ = panel.set_min_size(Some(LogicalSize::new(AUTH_W, AUTH_MIN_H)));
         let _ = panel.set_size(LogicalSize::new(AUTH_W, AUTH_H));
         let _ = panel.center();
         return;
     }
+    let _ = panel.set_min_size(Some(LogicalSize::new(MIN_W, MIN_H)));
+    let _ = panel.set_resizable(true);
     if restore_geometry(app, &panel) {
         return;
     }
@@ -285,30 +315,46 @@ pub fn apply_mode(app: &AppHandle, mode: &str) {
     place_near_island(app, &panel);
 }
 
-/// First run (no saved geometry): open next to the island, inside the monitor.
+/// First run (no saved geometry): open next to the island, inside the monitor and clear of a
+/// top bar / bottom dock. The size adapts to small screens (e.g. 1366x768): at most 90% of the
+/// width and 76% of the height, never below the minimum size.
 fn place_near_island(app: &AppHandle, panel: &WebviewWindow) {
-    let Some(bubble) = app.get_webview_window("bubble") else {
-        let _ = panel.center();
-        return;
-    };
-    let (Ok(bp), Ok(bs)) = (bubble.outer_position(), bubble.outer_size()) else {
-        let _ = panel.center();
-        return;
-    };
-    let Ok(Some(mon)) = bubble.current_monitor() else {
-        let _ = panel.center();
-        return;
-    };
     let sc = panel.scale_factor().unwrap_or(1.0);
+    let island = app.get_webview_window("bubble").and_then(|b| {
+        let p = b.outer_position().ok()?;
+        let s = b.outer_size().ok()?;
+        let m = b.current_monitor().ok()??;
+        Some((p, s, m))
+    });
+    let mon = match &island {
+        Some((_, _, m)) => Some(m.clone()),
+        None => app.primary_monitor().ok().flatten(),
+    };
+    let Some(mon) = mon else {
+        let _ = panel.center();
+        return;
+    };
     let r = mon_rect(&mon);
-    // Never open larger than the monitor (e.g. 1024x768 screens).
-    let pw = ((PANEL_W * sc) as i32).min(r.w);
-    let ph = ((PANEL_H * sc) as i32).min(r.h);
+    let pw = ((PANEL_W * sc) as i32)
+        .min((r.w as f64 * 0.9) as i32)
+        .max((MIN_W * sc) as i32)
+        .min(r.w);
+    let ph = ((PANEL_H * sc) as i32)
+        .min((r.h as f64 * 0.76) as i32)
+        .max((MIN_H * sc) as i32)
+        .min(r.h);
     let _ = panel.set_size(PhysicalSize::new(pw as u32, ph as u32));
-    let gap = (8.0 * sc) as i32;
-    // Island sits at the top: drop the panel just below it, centered on it, then clamp.
-    let x = (bp.x + bs.width as i32 / 2 - pw / 2).clamp(r.x, (r.x + r.w - pw).max(r.x));
-    let y = (bp.y + bs.height as i32 + gap).clamp(r.y, (r.y + r.h - ph).max(r.y));
+    let (x, y) = match island {
+        Some((bp, bs, _)) => {
+            let gap = (8.0 * sc) as i32;
+            let reserve = (72.0 * sc) as i32; // typical dock / taskbar height
+            let x = (bp.x + bs.width as i32 / 2 - pw / 2).clamp(r.x, (r.x + r.w - pw).max(r.x));
+            let max_y = (r.y + r.h - ph - reserve).max(r.y);
+            let y = (bp.y + bs.height as i32 + gap).min(max_y).max(r.y);
+            (x, y)
+        }
+        None => (r.x + (r.w - pw) / 2, r.y + (r.h - ph) / 2),
+    };
     let _ = panel.set_position(PhysicalPosition::new(x, y));
 }
 
@@ -479,4 +525,29 @@ fn persist_geometry(app: &AppHandle, panel: &WebviewWindow) {
         cfg.window.last_monitor = mon_name;
     }
     st.save_settings();
+}
+
+/// Auth screens (setup / lock / recovery / login): fit the window to the card's content height.
+/// Ignored in dock mode so it can never shrink the workspace panel.
+pub fn fit_auth(app: &AppHandle, height: f64) {
+    #[cfg(debug_assertions)]
+    eprintln!("[fit_auth] requested height={height} mode={}", PANEL_MODE.load(Ordering::SeqCst));
+    if PANEL_MODE.load(Ordering::SeqCst) != 1 {
+        return;
+    }
+    let Some(panel) = app.get_webview_window("panel") else {
+        return;
+    };
+    let mut h = height.clamp(AUTH_MIN_H, AUTH_MAX_H);
+    // Never taller than the monitor (small laptop screens).
+    if let Ok(Some(m)) = panel.current_monitor() {
+        let sc = m.scale_factor().max(0.5);
+        h = h.min(m.size().height as f64 / sc - 40.0).max(AUTH_MIN_H);
+    }
+    let _ = panel.set_size(LogicalSize::new(AUTH_W, h));
+    let _ = panel.center();
+    if AUTH_PENDING_SHOW.swap(false, Ordering::SeqCst) {
+        let _ = panel.show();
+        let _ = panel.set_focus();
+    }
 }

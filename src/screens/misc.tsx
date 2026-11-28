@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { DEFAULT_SHORTCUTS, ipc, errMsg, type DiagItem, type Me, type Notif, type Settings, type View } from '../lib/ipc';
-import { Confirm, Empty, ErrorBox, Field, Header, Info, Spinner, fmtDate, useAsync, useBusy } from '../ui';
+import { Confirm, Empty, ErrorBox, Field, Header, Info, PinInput, Spinner, fmtDate, useAsync, useBusy } from '../ui';
+import { pinError } from '../lib/pin';
 
 /* ---------------- Notifications ---------------- */
 export function Notifications({ go, onMe }: { go: (v: View, id?: string) => void; onMe: (m: Me) => void }) {
@@ -141,8 +142,8 @@ function Security() {
   const [err, setErr] = useState<string | null>(null); const [ok, setOk] = useState<string | null>(null); const [confirm, setConfirm] = useState<'lock' | 'logout' | null>(null);
   const { busy, run } = useBusy();
   const change = (e: FormEvent) => { e.preventDefault(); setErr(null); setOk(null);
-    if (np.length < 8) return setErr('Password baru minimal 8 karakter.'); if (np !== np2) return setErr('Konfirmasi tidak sama.');
-    run(async () => { try { await ipc.changePassword(cur, np); setCur(''); setNp(''); setNp2(''); setOk('Application Password diubah.'); } catch (x) { setErr(errMsg(x)); } }); };
+    const pe = pinError(np); if (pe) return setErr(pe); if (np !== np2) return setErr('Konfirmasi PIN tidak sama.');
+    run(async () => { try { await ipc.changePassword(cur, np); setCur(''); setNp(''); setNp2(''); setOk('PIN diubah.'); } catch (x) { setErr(errMsg(x)); } }); };
   const regen = (e: FormEvent) => { e.preventDefault(); setErr(null); setOk(null);
     run(async () => { try { setCode((await ipc.regenerateRecovery(rpw)).recovery_code); setRpw(''); } catch (x) { setErr(errMsg(x)); } }); };
   return (
@@ -150,13 +151,13 @@ function Security() {
       <div className="flex gap-2"><button className="btn flex-1" onClick={() => setConfirm('lock')}>🔒 Lock Now</button><button className="btn btn-danger flex-1" onClick={() => setConfirm('logout')}>Workspace Logout</button></div>
       {confirm === 'lock' && <Confirm text="Kunci aplikasi sekarang?" yesLabel="Kunci" onNo={() => setConfirm(null)} onYes={() => ipc.lockNow().catch((e) => setErr(errMsg(e)))} />}
       {confirm === 'logout' && <Confirm text="Keluar dari akun Workspace? Anda perlu login lagi." yesLabel="Keluar" onNo={() => setConfirm(null)} onYes={() => ipc.wsLogout().catch((e) => setErr(errMsg(e)))} />}
-      <form onSubmit={change} className="card space-y-2"><h3 className="font-semibold">Ubah Application Password</h3>
-        <Field label="Password saat ini" id="cp"><input id="cp" type="password" className="input" value={cur} onChange={(e) => setCur(e.target.value)} autoComplete="current-password" /></Field>
-        <Field label="Password baru" id="n1"><input id="n1" type="password" className="input" value={np} onChange={(e) => setNp(e.target.value)} autoComplete="new-password" /></Field>
-        <Field label="Konfirmasi password baru" id="n2"><input id="n2" type="password" className="input" value={np2} onChange={(e) => setNp2(e.target.value)} autoComplete="new-password" /></Field>
-        <button className="btn btn-primary btn-sm" disabled={busy || !cur || !np}>Ubah password</button></form>
+      <form onSubmit={change} className="card space-y-2"><h3 className="font-semibold">Ubah PIN</h3>
+        <Field label="PIN saat ini" id="cp"><PinInput id="cp" free value={cur} onChange={setCur} autoComplete="current-password" /></Field>
+        <Field label="PIN baru (4–8 angka)" id="n1"><PinInput id="n1" value={np} onChange={setNp} autoComplete="new-password" /></Field>
+        <Field label="Konfirmasi PIN baru" id="n2"><PinInput id="n2" value={np2} onChange={setNp2} autoComplete="new-password" /></Field>
+        <button className="btn btn-primary btn-sm" disabled={busy || !cur || !np}>Ubah PIN</button></form>
       <form onSubmit={regen} className="card space-y-2"><h3 className="font-semibold">Atur ulang Recovery Code</h3>
-        <Field label="Konfirmasi dengan Application Password" id="rp"><input id="rp" type="password" className="input" value={rpw} onChange={(e) => setRpw(e.target.value)} /></Field>
+        <Field label="Konfirmasi dengan PIN" id="rp"><PinInput id="rp" free value={rpw} onChange={setRpw} /></Field>
         <button className="btn btn-sm" disabled={busy || !rpw}>Buat kode baru</button>
         {code && <><div className="select-all break-all rounded-xl bg-primary-light p-2 text-center font-mono">{code}</div><p className="text-xs text-warn">Simpan sekarang — kode tidak ditampilkan lagi.</p><button type="button" className="btn btn-sm" onClick={() => setCode(null)}>Sudah disimpan</button></>}</form>
     </div>
@@ -180,7 +181,7 @@ function Troubleshooting() {
   const ask = (a: Action) => (a === 'reload' || a === 'restart' || a === 'cache' ? setConfirm(a) : exec(a));
   const Item = ({ a, label, desc }: { a: Action; label: string; desc: string }) => (
     <button className="card w-full text-left hover:border-primary" disabled={busy} onClick={() => ask(a)}><span className="font-medium">{label}</span><br /><span className="text-xs text-muted">{desc}</span></button>);
-  const TEXT: Partial<Record<Action, string>> = { reload: 'Muat ulang antarmuka? Data server tidak berubah.', restart: 'Restart aplikasi? Anda perlu memasukkan password dan login Workspace lagi.', cache: 'Hapus cache sementara? Password, recovery code, dan data server tidak dihapus.' };
+  const TEXT: Partial<Record<Action, string>> = { reload: 'Muat ulang antarmuka? Data server tidak berubah.', restart: 'Restart aplikasi? Anda perlu memasukkan PIN dan login Workspace lagi.', cache: 'Hapus cache sementara? PIN, recovery code, dan data server tidak dihapus.' };
   return (
     <div className="space-y-2"><h3 className="font-semibold">Workspace Troubleshooting</h3>
       <ErrorBox msg={err} /><Info msg={out} />

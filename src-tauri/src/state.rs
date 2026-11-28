@@ -196,6 +196,10 @@ pub struct AppState {
     pub unread: AtomicU32,
     pub last_updated: AtomicI64,
     pub next_due: Mutex<Option<String>>,
+    /// Initials (max 3) of people on the user's active tasks + how many more; never full names.
+    pub island_people: Mutex<(Vec<String>, u32)>,
+    /// Files/link dropped on the island, waiting for the user to pick a task (consumed by SubmitWork).
+    pub pending_drop: Mutex<Value>,
     pub seeded: AtomicBool,
     pub notified: Mutex<HashSet<String>>,
     pub shortcut_results: Mutex<Vec<(String, bool, Option<String>)>>,
@@ -255,6 +259,8 @@ impl AppState {
             unread: AtomicU32::new(0),
             last_updated: AtomicI64::new(0),
             next_due: Mutex::new(None),
+            island_people: Mutex::new((Vec::new(), 0)),
+            pending_drop: Mutex::new(Value::Null),
             seeded: AtomicBool::new(false),
             notified: Mutex::new(HashSet::new()),
             shortcut_results: Mutex::new(Vec::new()),
@@ -317,6 +323,8 @@ impl AppState {
             "inReview": n("in_review"),
             "revision": n("revision"),
             "nextDue": if phase == "ready" { self.next_due.lock().unwrap().clone() } else { None },
+            "people": if phase == "ready" { self.island_people.lock().unwrap().0.clone() } else { Vec::new() },
+            "peopleMore": if phase == "ready" { self.island_people.lock().unwrap().1 } else { 0 },
             "lastUpdated": if lu > 0 { Some(lu) } else { None },
             "phase": phase,
             "island": self.settings.lock().unwrap().island.clone(),
