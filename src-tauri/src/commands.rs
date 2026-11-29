@@ -253,7 +253,13 @@ pub async fn pick_file(app: AppHandle) -> CmdResult<Value> {
         let _ = p.set_always_on_top(true);
     }
     if let Some(b) = &island {
-        let top = app.state::<AppState>().settings.lock().unwrap().island.always_on_top;
+        let top = app
+            .state::<AppState>()
+            .settings
+            .lock()
+            .unwrap()
+            .island
+            .always_on_top;
         let _ = b.set_always_on_top(top);
     }
     let Some(fp) = picked else {
@@ -287,7 +293,8 @@ fn validate_paths(paths: &[String]) -> (Vec<Value>, u32) {
         let ok_ext = EXTS.contains(&ext_of(&name).as_str());
         match std::fs::metadata(&path) {
             Ok(m) if ok_ext && m.is_file() && m.len() <= MAX_UPLOAD => {
-                files.push(json!({ "path": path.to_string_lossy(), "name": name, "size": m.len() }));
+                files
+                    .push(json!({ "path": path.to_string_lossy(), "name": name, "size": m.len() }));
             }
             _ => skipped += 1,
         }
@@ -311,13 +318,19 @@ pub fn island_drop(app: AppHandle, paths: Vec<String>, link: Option<String>) -> 
     let st = app.state::<AppState>();
     ensure_unlocked(&st)?;
     let (files, skipped) = validate_paths(&paths);
-    let link = link
-        .map(|l| l.trim().to_string())
-        .filter(|l| (l.starts_with("http://") || l.starts_with("https://")) && l.len() <= 2048 && !l.contains(char::is_whitespace));
+    let link = link.map(|l| l.trim().to_string()).filter(|l| {
+        (l.starts_with("http://") || l.starts_with("https://"))
+            && l.len() <= 2048
+            && !l.contains(char::is_whitespace)
+    });
     if files.is_empty() && link.is_none() {
         return Err(CmdError::new(
             "validation",
-            if skipped > 0 { "File tidak didukung atau melebihi 10 MB" } else { "Tidak ada file atau tautan yang valid" },
+            if skipped > 0 {
+                "File tidak didukung atau melebihi 10 MB"
+            } else {
+                "Tidak ada file atau tautan yang valid"
+            },
         ));
     }
     let n = files.len();
@@ -570,8 +583,8 @@ pub fn panel_fit(app: AppHandle, height: f64) -> Value {
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn island_resize(app: AppHandle, width: f64, height: f64) -> Value {
-    windows::island_resize(&app, width, height);
-    json!({})
+    let (w, h) = windows::island_resize(&app, width, height);
+    json!({ "width": w, "height": h })
 }
 
 #[tauri::command(rename_all = "snake_case")]

@@ -24,6 +24,7 @@ export type CenterHost = {
 export type Center = {
   root: HTMLElement;
   show(): void;
+  openNew(): void;
   hide(): void;
   /** Update clock / counters without touching the content. */
   refreshChrome(): void;
@@ -927,9 +928,24 @@ export function createCenter(host: CenterHost): Center {
   const center: Center = {
     root,
     size(maxW, maxH) {
-      const pane = body.firstElementChild as HTMLElement | null;
-      const natural = (pane?.offsetHeight ?? 320) + head.offsetHeight + 2;
       const w = tab === 'tasks' && view.kind === 'list' ? maxW : Math.min(maxW, 540);
+      const hostEl = root.parentElement;
+      let t = '', w0 = '', h0 = '';
+      if (hostEl) {
+        t = hostEl.style.transition; w0 = hostEl.style.width; h0 = hostEl.style.height;
+        hostEl.style.transition = 'none';
+        hostEl.style.width = `${w}px`;
+        hostEl.style.height = 'auto';
+        void hostEl.offsetWidth;
+      }
+      const pane = body.firstElementChild as HTMLElement | null;
+      const natural = (pane?.offsetHeight ?? 320) + head.offsetHeight + 3;
+      if (hostEl) {
+        hostEl.style.width = w0;
+        hostEl.style.height = h0;
+        void hostEl.offsetWidth;
+        hostEl.style.transition = t;
+      }
       return { w, h: Math.round(Math.min(maxH, Math.max(250, natural))) };
     },
     show() {
@@ -938,6 +954,10 @@ export function createCenter(host: CenterHost): Center {
       if (tab === 'tasks' && view.kind === 'list' && (tasks === null || Date.now() - tasksLoadedAt > STALE_MS) && !tasksLoading) loadTasks();
       render();
       window.setTimeout(() => tabBtns.get(tab)?.focus({ preventScroll: true }), 0);
+    },
+    openNew() {
+      if (tab !== 'new') setTab('new');
+      window.setTimeout(() => form?.title.focus({ preventScroll: true }), 40);
     },
     hide() { dragging = false; root.classList.remove('dragover'); root.querySelectorAll('.ghost').forEach((g) => g.remove()); },
     refreshChrome,

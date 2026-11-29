@@ -5,23 +5,33 @@ use std::str::FromStr;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-pub const ACTIONS: [&str; 3] = ["toggle", "quick_create", "lock"];
+pub const ACTIONS: [&str; 5] = [
+    "toggle",
+    "quick_create",
+    "lock",
+    "open_app",
+    "close_floating",
+];
 
 fn entry<'a>(c: &'a ShortcutsCfg, a: &str) -> &'a crate::state::ShortcutCfg {
     match a {
         "toggle" => &c.toggle,
         "quick_create" => &c.quick_create,
-        _ => &c.lock,
+        "lock" => &c.lock,
+        "open_app" => &c.open_app,
+        _ => &c.close_floating,
     }
 }
 
 pub fn run_action(app: &AppHandle, action: &str) {
     match action {
-        "toggle" => crate::windows::shortcut_toggle(app),
-        "quick_create" => {
-            let _ = crate::windows::open_panel(app, Some(("create".into(), None)));
-        }
+        "toggle" => crate::windows::shortcut_toggle_island(app),
+        "quick_create" => crate::windows::shortcut_quick_create(app),
         "lock" => crate::commands::do_lock(app),
+        "open_app" => {
+            let _ = crate::windows::open_panel(app, None);
+        }
+        "close_floating" => crate::windows::set_bubble_visible(app, false),
         _ => {}
     }
 }

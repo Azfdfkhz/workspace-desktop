@@ -100,7 +100,11 @@ fn initials(name: &str) -> String {
         .take(2)
         .flat_map(|c| c.to_uppercase())
         .collect();
-    if i.is_empty() { "?".into() } else { i }
+    if i.is_empty() {
+        "?".into()
+    } else {
+        i
+    }
 }
 
 /// Island extras from the user's own unfinished tasks: nearest upcoming deadline (timestamp only)
@@ -113,7 +117,8 @@ async fn refresh_next_due(app: &AppHandle, me: &serde_json::Value) {
         *st.island_people.lock().unwrap() = (Vec::new(), 0);
         return;
     }
-    let Ok(v) = api::authed(app, "GET", "/api/desktop/tasks?scope=mine&limit=50", None).await else {
+    let Ok(v) = api::authed(app, "GET", "/api/desktop/tasks?scope=mine&limit=50", None).await
+    else {
         return; // keep last-known values (PRD FR-05 rule 5)
     };
     let mut best: Option<String> = None;
@@ -128,7 +133,10 @@ async fn refresh_next_due(app: &AppHandle, me: &serde_json::Value) {
                 for a in list {
                     let id = a["user_id"].as_str().unwrap_or("");
                     if !id.is_empty() && !people.iter().any(|(i, _)| i == id) {
-                        people.push((id.to_string(), a["display_name"].as_str().unwrap_or("").to_string()));
+                        people.push((
+                            id.to_string(),
+                            a["display_name"].as_str().unwrap_or("").to_string(),
+                        ));
                     }
                 }
             }
@@ -145,5 +153,8 @@ async fn refresh_next_due(app: &AppHandle, me: &serde_json::Value) {
     }
     *st.next_due.lock().unwrap() = best;
     let more = people.len().saturating_sub(3) as u32;
-    *st.island_people.lock().unwrap() = (people.iter().take(3).map(|(_, n)| initials(n)).collect(), more);
+    *st.island_people.lock().unwrap() = (
+        people.iter().take(3).map(|(_, n)| initials(n)).collect(),
+        more,
+    );
 }

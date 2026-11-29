@@ -51,6 +51,8 @@ pub struct ShortcutsCfg {
     pub toggle: ShortcutCfg,
     pub quick_create: ShortcutCfg,
     pub lock: ShortcutCfg,
+    pub open_app: ShortcutCfg,
+    pub close_floating: ShortcutCfg,
 }
 impl Default for ShortcutCfg {
     fn default() -> Self {
@@ -74,6 +76,14 @@ impl Default for ShortcutsCfg {
             lock: ShortcutCfg {
                 key: "Ctrl+Shift+L".into(),
                 enabled: true,
+            },
+            open_app: ShortcutCfg {
+                key: "Ctrl+Shift+O".into(),
+                enabled: false,
+            },
+            close_floating: ShortcutCfg {
+                key: "Ctrl+Shift+W".into(),
+                enabled: false,
             },
         }
     }
@@ -127,7 +137,11 @@ impl IslandCfg {
             self.behavior = "auto".into();
         }
         self.auto_collapse_delay = self.auto_collapse_delay.clamp(3, 120);
-        self.opacity = if self.opacity.is_finite() { self.opacity.clamp(0.4, 1.0) } else { 1.0 };
+        self.opacity = if self.opacity.is_finite() {
+            self.opacity.clamp(0.4, 1.0)
+        } else {
+            1.0
+        };
         self.expanded_width = self.expanded_width.clamp(440, 900);
         self.expanded_height = self.expanded_height.clamp(360, 720);
     }

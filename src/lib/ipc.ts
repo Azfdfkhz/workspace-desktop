@@ -45,7 +45,7 @@ export type PendingDrop = { files?: { path: string; name: string; size: number }
 export type Settings = {
   server_url: string | null; theme: 'system' | 'light' | 'dark'; bubble_pos: { x: number; y: number } | null; bubble_visible: boolean;
   start_expanded: boolean; notif_show_detail: boolean;
-  shortcuts: { toggle: ShortcutCfg; quick_create: ShortcutCfg; lock: ShortcutCfg };
+  shortcuts: { toggle: ShortcutCfg; quick_create: ShortcutCfg; lock: ShortcutCfg; open_app: ShortcutCfg; close_floating: ShortcutCfg };
   island: IslandSettings; window: WindowSettings;
 };
 export type AppError = { code: string; message: string; seconds?: number };
@@ -55,6 +55,7 @@ export type DiagItem = { name: string; status: 'ok' | 'warn' | 'fail'; detail: s
 
 export const DEFAULT_SHORTCUTS: Settings['shortcuts'] = {
   toggle: { key: 'Ctrl+Home', enabled: true }, quick_create: { key: 'Ctrl+Shift+N', enabled: true }, lock: { key: 'Ctrl+Shift+L', enabled: true },
+  open_app: { key: 'Ctrl+Shift+O', enabled: false }, close_floating: { key: 'Ctrl+Shift+W', enabled: false },
 };
 
 export function toErr(e: unknown): AppError {

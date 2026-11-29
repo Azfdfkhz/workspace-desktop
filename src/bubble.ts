@@ -31,8 +31,8 @@ let hover = false; let pinned = false; let focused = false; let dragging = false
 let alertMsg: { text: string; kind: 'bad' | 'info' } | null = null; let alertTimer: number | undefined; let lastMode = '';
 let centerOpen = false; let collapseTimer: number | undefined; let pointerInside = false;
 let dropMsg: { text: string; kind: 'ok' | 'err' } | null = null; let dropTimer: number | undefined;
-let curW = 0; let curH = 0; let winW = 0; let winH = 0; let token = 0; let rendering = false;
-let hoverTimer: number | undefined; let lastLive = '';
+let curW = 0; let curH = 0; let winW = 0; let winH = 0; let token = 0; let rendering = false; let booted = false;
+let hoverTimer: number | undefined; let shrinkTimer: number | undefined; let lastLive = '';
 
 // ---------- helpers ----------
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: string): HTMLElementTagNameMap[K] {
@@ -168,7 +168,8 @@ const center = createCenter({
 function openCenter() {
   if (state.locked) { invoke('bubble_toggle').catch(() => {}); return; } // locked: bring up the unlock screen
   centerOpen = true; hover = false; pinned = false;
-  render(); center.show();
+  if (!el.contains(center.root)) el.replaceChildren(center.root);
+  center.show();
   invoke('island_focus').catch(() => {});
 }
 function closeCenter() {
@@ -210,8 +211,8 @@ function centerBox(): { w: number; h: number } {
   const maxH = Math.max(320, window.screen.availHeight - 80 - PAD_H);
   // Width/height follow the open screen (per-tab sizes), capped by the user's size settings and the monitor.
   const t = center.size(Math.min(c.expanded_width, maxW), Math.min(c.expanded_height, maxH));
-  // Hysteresis: ignore small height changes while content loads, so the capsule doesn't twitch.
-  if (lastMode === 'center' && t.w === curW && Math.abs(t.h - curH) < 30) return { w: curW, h: curH };
+  // Hysteresis: ignore tiny subpixel/jitter height changes while content loads, so the capsule doesn't twitch.
+  if (lastMode === 'center' && t.w === curW && Math.abs(t.h - curH) < 10) return { w: curW, h: curH };
   return t;
 }
 
@@ -232,21 +233,30 @@ function render() {
   else el.replaceChildren(mode === 'peek' ? expandedView() : alerting ? alertRow() : compactRow());
   queueMicrotask(() => { rendering = false; });
   const { w, h: hh } = mode === 'center' ? centerBox() : mode === 'peek' ? measure(PEEK_W) : measure();
-  if (mode === 'center' && lastMode === 'center' && w === curW && hh === curH) { announce(true); return; } // content re-render, same size
+  const tW = w + PAD_W; const tH = hh + PAD_H;
+  if (lastMode === mode && w === curW && hh === curH && winW === tW && winH === tH) { announce(mode === 'center'); return; }
   lastMode = mode;
   const tk = ++token;
-  const tW = w + PAD_W; const tH = hh + PAD_H;
+  window.clearTimeout(shrinkTimer);
   const needW = Math.max(winW, tW); const needH = Math.max(winH, tH);
   const setBox = () => { el.style.width = `${w}px`; el.style.height = `${hh}px`; };
+  const resizeWin = (rw: number, rh: number) =>
+    invoke<{ width?: number; height?: number }>('island_resize', { width: rw, height: rh })
+      .then((res) => {
+        if (tk === token && res?.width && res?.height) { winW = res.width; winH = res.height; }
+      })
+      .catch(() => {});
   // The window never shrinks before the capsule transition ends, so nothing is clipped mid-animation.
-  const finish = () => window.setTimeout(() => {
-    if (tk !== token || (winW <= tW && winH <= tH)) return;
-    winW = tW; winH = tH;
-    invoke('island_resize', { width: tW, height: tH }).catch(() => {});
-  }, animated() ? 460 : 30);
+  const finish = () => {
+    shrinkTimer = window.setTimeout(() => {
+      if (tk !== token || (winW <= tW && winH <= tH)) return;
+      winW = tW; winH = tH;
+      void resizeWin(tW, tH);
+    }, animated() ? 460 : 30);
+  };
   if (needW > winW || needH > winH || winW === 0) {
     winW = needW; winH = needH;
-    invoke('island_resize', { width: needW, height: needH }).catch(() => {}).finally(() => {
+    void resizeWin(needW, needH).finally(() => {
       if (tk === token) requestAnimationFrame(() => { setBox(); finish(); });
     });
   } else { setBox(); finish(); }
@@ -279,7 +289,7 @@ function setState(s: Partial<S>) {
     else if (state.unread > prev.unread) raiseAlert(`${state.unread} notifikasi baru`, 'info');
   }
   if (state.locked && centerOpen) { centerOpen = false; center.hide(); }
-  if (signature() !== before) render();
+  if (booted && signature() !== before) render();
 }
 
 // ---------- drop zone (files via native drag-drop, links via paste) ----------
@@ -367,8 +377,39 @@ el.addEventListener('keydown', (e) => {
 reduceMotion?.addEventListener?.('change', () => render());
 
 // ---------- boot ----------
-render();
-document.fonts?.ready.then(() => render()).catch(() => {}); // metrics change once fonts load: re-measure so nothing is clipped
-invoke<S>('bubble_state').then(setState).catch(() => {});
 listen<S>('bubble-state', (e) => setState(e.payload));
+listen<{ action: 'toggle' | 'expand' | 'collapse' | 'quick_create' }>('island-shortcut', (e) => {
+  const act = e.payload?.action;
+  if (act === 'collapse') {
+    hover = false; pinned = false; focused = false;
+    closeCenter();
+    render();
+    return;
+  }
+  if (state.locked) {
+    if (act === 'quick_create') raiseAlert('Workspace terkunci', 'bad');
+    else { pinned = act === 'expand' ? true : !pinned; }
+    render();
+    return;
+  }
+  if (act === 'toggle') {
+    if (centerOpen) closeCenter(); else openCenter();
+  } else if (act === 'expand') {
+    if (!centerOpen) openCenter();
+  } else if (act === 'quick_create') {
+    if (!centerOpen) openCenter();
+    center.openNew();
+  }
+});
+const fontsReady = Promise.race([
+  document.fonts?.ready.catch(() => {}) ?? Promise.resolve(),
+  new Promise<void>((r) => window.setTimeout(r, 600)),
+]);
+Promise.all([
+  invoke<S>('bubble_state').then((s) => setState(s)).catch(() => {}),
+  fontsReady,
+]).finally(() => {
+  booted = true;
+  render();
+});
 window.setTimeout(tickClock, 60000 - (Date.now() % 60000) + 50);

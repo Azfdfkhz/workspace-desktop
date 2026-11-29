@@ -36,7 +36,13 @@ function keyFromEvent(e: KeyboardEvent): string | null {
   let k = e.key; if (k.length === 1) k = k.toUpperCase(); else if (k === ' ') k = 'Space'; else if (k.startsWith('Arrow')) k = k.slice(5);
   parts.push(k); return parts.join('+');
 }
-const LABELS = { toggle: 'Tampilkan/sembunyikan bubble', quick_create: 'Quick Create Task', lock: 'Kunci Workspace' } as const;
+const LABELS = {
+  toggle: 'Perbesar / kecilkan Dynamic Island',
+  quick_create: 'Quick Create Task (Island)',
+  lock: 'Kunci Workspace',
+  open_app: 'Open App (Buka Aplikasi Utama)',
+  close_floating: 'Close Floating (Sembunyikan Island)',
+} as const;
 
 export function ShortcutEditor({ initial, compact = false }: { initial: Settings['shortcuts']; compact?: boolean }) {
   const [sc, setSc] = useState(initial); const [res, setRes] = useState<Record<string, string>>({}); const [ok, setOk] = useState<string | null>(null);

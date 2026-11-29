@@ -20,6 +20,8 @@ static PANEL_MODE: AtomicU8 = AtomicU8::new(0);
 static SNAP_HINT: AtomicU8 = AtomicU8::new(0);
 /// The auth window stays hidden until the frontend reported its content height (no size flash).
 static AUTH_PENDING_SHOW: AtomicBool = AtomicBool::new(false);
+/// The island stays hidden until its first `island_resize` (no startup clipping or size jump).
+static BUBBLE_PENDING_SHOW: AtomicBool = AtomicBool::new(false);
 
 const PANEL_W: f64 = 1040.0;
 const PANEL_H: f64 = 720.0;
@@ -32,8 +34,8 @@ const AUTH_MAX_H: f64 = 760.0;
 const MIN_W: f64 = 480.0;
 const MIN_H: f64 = 560.0;
 /// Initial island window (logical px); the island frontend resizes it to fit its content.
-const ISLAND_W: f64 = 148.0;
-const ISLAND_H: f64 = 58.0;
+const ISLAND_W: f64 = 180.0;
+const ISLAND_H: f64 = 66.0;
 const SNAP_THRESHOLD: f64 = 24.0;
 
 #[derive(Clone, Copy)]
@@ -65,6 +67,7 @@ pub fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
         let s = st.settings.lock().unwrap();
         (s.bubble_visible, s.island.always_on_top)
     };
+    BUBBLE_PENDING_SHOW.store(visible, Ordering::SeqCst);
     let win = WebviewWindowBuilder::new(app, "bubble", WebviewUrl::App("bubble.html".into()))
         .title("Workspace")
         .inner_size(ISLAND_W, ISLAND_H)
@@ -85,59 +88,82 @@ pub fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
     // `island_resize` keeps it centered while it grows or shrinks.
     if let Some(m) = app.primary_monitor().ok().flatten() {
         let msc = m.scale_factor();
-        let x = m.position().x + (m.size().width as i32 - (ISLAND_W * msc) as i32) / 2;
+        let x = m.position().x + (m.size().width as i32 - (ISLAND_W * msc).round() as i32) / 2;
         let _ = win.set_position(PhysicalPosition::new(x, m.position().y));
     }
     if visible {
-        win.show()?;
+        // Safety fallback in case the WebView never calls `island_resize`.
+        let a = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            if BUBBLE_PENDING_SHOW.swap(false, Ordering::SeqCst) {
+                if let Some(w) = a.get_webview_window("bubble") {
+                    let _ = w.show();
+                }
+            }
+        });
     }
     Ok(())
 }
 
 /// Called by the island frontend whenever its content width/height changes (logical px).
 /// The island is pinned: the window is always horizontally centered on its monitor, flush with the top edge.
-pub fn island_resize(app: &AppHandle, width: f64, height: f64) {
+pub fn island_resize(app: &AppHandle, width: f64, height: f64) -> (f64, f64) {
     let Some(w) = app.get_webview_window("bubble") else {
-        return;
+        return (width, height);
     };
     // The expanded task center is up to 900x720 (+ shadow padding); always stay inside the monitor.
     let mut width = width.clamp(40.0, 940.0);
     let mut height = height.clamp(24.0, 780.0);
-    let sc = w.scale_factor().unwrap_or(1.0);
-    let mon = w
-        .current_monitor()
+    let mon = app
+        .primary_monitor()
         .ok()
         .flatten()
-        .or_else(|| app.primary_monitor().ok().flatten());
+        .or_else(|| w.current_monitor().ok().flatten());
     let Some(m) = mon else {
         let _ = w.set_size(LogicalSize::new(width, height));
-        return;
+        if BUBBLE_PENDING_SHOW.swap(false, Ordering::SeqCst) {
+            let _ = w.show();
+        }
+        return (width, height);
     };
-    width = width.min(m.size().width as f64 / sc - 16.0);
-    height = height.min(m.size().height as f64 / sc - 48.0);
-    let (nw, nh) = ((width * sc).round() as i32, (height * sc).round() as i32);
+    let sc = m.scale_factor();
+    width = width.min((m.size().width as f64 / sc - 16.0).max(40.0));
+    height = height.min((m.size().height as f64 / sc - 48.0).max(24.0));
+    let nw = (width * sc).round().max(40.0) as i32;
+    let nh = (height * sc).round().max(24.0) as i32;
     let r = mon_rect(&m);
     let x = r.x + (r.w - nw) / 2;
     let y = r.y;
-    if let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) {
-        if s.width as i32 == nw && s.height as i32 == nh && p.x == x && p.y == y {
-            return;
-        }
+    let same = matches!(
+        (w.outer_position(), w.outer_size()),
+        (Ok(p), Ok(s)) if s.width as i32 == nw && s.height as i32 == nh && p.x == x && p.y == y
+    );
+    if !same {
+        let _ = w.set_resizable(true);
+        let _ = w.set_min_size(Some(PhysicalSize::new(40u32, 24u32)));
+        let _ = w.set_max_size(None::<PhysicalSize<u32>>);
+        let _ = w.set_size(PhysicalSize::new(nw as u32, nh as u32));
+        let _ = w.set_position(PhysicalPosition::new(x, y));
     }
-    let _ = w.set_resizable(true);
-    let _ = w.set_min_size(Some(PhysicalSize::new(40u32, 24u32)));
-    let _ = w.set_max_size(None::<PhysicalSize<u32>>);
-    let _ = w.set_size(PhysicalSize::new(nw as u32, nh as u32));
-    let _ = w.set_position(PhysicalPosition::new(x, y));
+    if BUBBLE_PENDING_SHOW.swap(false, Ordering::SeqCst) {
+        let _ = w.show();
+    }
+    (nw as f64 / sc, nh as f64 / sc)
 }
 
 pub fn set_bubble_visible(app: &AppHandle, visible: bool) {
+    BUBBLE_PENDING_SHOW.store(false, Ordering::SeqCst);
+    if !visible {
+        let _ = app.emit_to("bubble", "island-shortcut", json!({ "action": "collapse" }));
+    }
     if let Some(w) = app.get_webview_window("bubble") {
         let _ = if visible { w.show() } else { w.hide() };
     }
     let st = app.state::<AppState>();
     st.settings.lock().unwrap().bubble_visible = visible;
     st.save_settings();
+    crate::state::broadcast(app, &st);
 }
 
 // ---------------------------------------------------------------- panel
@@ -173,12 +199,19 @@ pub fn open_panel(app: &AppHandle, nav: Option<(String, Option<String>)>) -> tau
             url.push_str(&format!("&id={}", clean(i)));
         }
     }
-    let (w, h) = if auth { (AUTH_W, AUTH_H) } else { (PANEL_W, PANEL_H) };
+    let (w, h) = if auth {
+        (AUTH_W, AUTH_H)
+    } else {
+        (PANEL_W, PANEL_H)
+    };
     PANEL_MODE.store(0, Ordering::SeqCst);
     let win = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App(url.into()))
         .title("Workspace")
         .inner_size(w, h)
-        .min_inner_size(if auth { AUTH_W } else { MIN_W }, if auth { AUTH_MIN_H } else { MIN_H })
+        .min_inner_size(
+            if auth { AUTH_W } else { MIN_W },
+            if auth { AUTH_MIN_H } else { MIN_H },
+        )
         .resizable(true) // never lock: a non-resizable GTK window can ignore later set_size calls
         .decorations(false)
         .always_on_top(true)
@@ -245,8 +278,7 @@ pub fn toggle_panel(app: &AppHandle) {
     }
 }
 
-/// Global shortcut: make sure the island is visible, then toggle the panel.
-pub fn shortcut_toggle(app: &AppHandle) {
+fn ensure_bubble_visible(app: &AppHandle) -> bool {
     let hidden = app
         .get_webview_window("bubble")
         .map(|w| !w.is_visible().unwrap_or(true))
@@ -254,7 +286,27 @@ pub fn shortcut_toggle(app: &AppHandle) {
     if hidden {
         set_bubble_visible(app, true);
     }
-    toggle_panel(app);
+    hidden
+}
+
+/// Global shortcut (Toggle Island): show/expand Dynamic Island or collapse it; never opens main panel.
+pub fn shortcut_toggle_island(app: &AppHandle) {
+    let was_hidden = ensure_bubble_visible(app);
+    let action = if was_hidden { "expand" } else { "toggle" };
+    let _ = app.emit_to("bubble", "island-shortcut", json!({ "action": action }));
+}
+
+/// Global shortcut (Quick Create): show Dynamic Island and open the Tugas Baru tab; never opens main panel.
+pub fn shortcut_quick_create(app: &AppHandle) {
+    ensure_bubble_visible(app);
+    let _ = app.emit_to(
+        "bubble",
+        "island-shortcut",
+        json!({ "action": "quick_create" }),
+    );
+    if let Some(w) = app.get_webview_window("bubble") {
+        let _ = w.set_focus();
+    }
 }
 
 pub fn apply_mode(app: &AppHandle, mode: &str) {
@@ -331,7 +383,13 @@ fn place_near_island(app: &AppHandle, panel: &WebviewWindow) {
 /// Apply saved geometry if it still makes sense on the current monitors (FR-02C).
 /// Returns false when nothing usable is saved (caller falls back to defaults).
 fn restore_geometry(app: &AppHandle, panel: &WebviewWindow) -> bool {
-    let cfg = app.state::<AppState>().settings.lock().unwrap().window.clone();
+    let cfg = app
+        .state::<AppState>()
+        .settings
+        .lock()
+        .unwrap()
+        .window
+        .clone();
     let (Some(pos), Some(size)) = (cfg.position, cfg.size) else {
         return false;
     };
@@ -344,7 +402,12 @@ fn restore_geometry(app: &AppHandle, panel: &WebviewWindow) -> bool {
     let min_h = (MIN_H * sc) as i32;
     let mut w = (size.width as i32).max(min_w);
     let mut h = (size.height as i32).max(min_h);
-    let want = Rect { x: pos.x, y: pos.y, w, h };
+    let want = Rect {
+        x: pos.x,
+        y: pos.y,
+        w,
+        h,
+    };
 
     // Monitor with the largest overlap; if the window is (almost) off-screen, use the primary one.
     let mut best: Option<(i64, Rect)> = None;
@@ -360,7 +423,12 @@ fn restore_geometry(app: &AppHandle, panel: &WebviewWindow) -> bool {
     }
     let (target, centered) = match best {
         Some((_, r)) => (r, false),
-        None => match app.primary_monitor().ok().flatten().or_else(|| monitors.first().cloned()) {
+        None => match app
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .or_else(|| monitors.first().cloned())
+        {
             Some(m) => (mon_rect(&m), true),
             None => return false,
         },
@@ -371,8 +439,10 @@ fn restore_geometry(app: &AppHandle, panel: &WebviewWindow) -> bool {
         (target.x + (target.w - w) / 2, target.y + (target.h - h) / 2)
     } else {
         (
-            pos.x.clamp(target.x, (target.x + target.w - w).max(target.x)),
-            pos.y.clamp(target.y, (target.y + target.h - h).max(target.y)),
+            pos.x
+                .clamp(target.x, (target.x + target.w - w).max(target.x)),
+            pos.y
+                .clamp(target.y, (target.y + target.h - h).max(target.y)),
         )
     };
     let _ = panel.set_size(PhysicalSize::new(w as u32, h as u32));
@@ -394,7 +464,15 @@ fn panel_rect(panel: &WebviewWindow) -> Option<(Rect, Monitor)> {
     let p = panel.outer_position().ok()?;
     let s = panel.outer_size().ok()?;
     let m = panel.current_monitor().ok().flatten()?;
-    Some((Rect { x: p.x, y: p.y, w: s.width as i32, h: s.height as i32 }, m))
+    Some((
+        Rect {
+            x: p.x,
+            y: p.y,
+            w: s.width as i32,
+            h: s.height as i32,
+        },
+        m,
+    ))
 }
 
 /// While dragging: tell the panel which edge it is about to snap to (SnapIndicator).
@@ -430,7 +508,8 @@ fn schedule_settle(app: &AppHandle) {
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(350)).await;
-        if PANEL_GEN.load(Ordering::SeqCst) != generation || PANEL_MODE.load(Ordering::SeqCst) != 2 {
+        if PANEL_GEN.load(Ordering::SeqCst) != generation || PANEL_MODE.load(Ordering::SeqCst) != 2
+        {
             return;
         }
         let Some(panel) = a.get_webview_window("panel") else {
@@ -439,7 +518,13 @@ fn schedule_settle(app: &AppHandle) {
         if !panel.is_visible().unwrap_or(false) {
             return;
         }
-        let enabled = a.state::<AppState>().settings.lock().unwrap().window.snap_enabled;
+        let enabled = a
+            .state::<AppState>()
+            .settings
+            .lock()
+            .unwrap()
+            .window
+            .snap_enabled;
         if enabled {
             if let Some((r, m)) = panel_rect(&panel) {
                 let mon = mon_rect(&m);
@@ -489,7 +574,10 @@ fn persist_geometry(app: &AppHandle, panel: &WebviewWindow) {
     {
         let mut cfg = st.settings.lock().unwrap();
         cfg.window.position = Some(Pos { x: p.x, y: p.y });
-        cfg.window.size = Some(Size { width: s.width, height: s.height });
+        cfg.window.size = Some(Size {
+            width: s.width,
+            height: s.height,
+        });
         cfg.window.last_monitor = mon_name;
     }
     st.save_settings();
@@ -499,7 +587,10 @@ fn persist_geometry(app: &AppHandle, panel: &WebviewWindow) {
 /// Ignored in dock mode so it can never shrink the workspace panel.
 pub fn fit_auth(app: &AppHandle, height: f64) {
     #[cfg(debug_assertions)]
-    eprintln!("[fit_auth] requested height={height} mode={}", PANEL_MODE.load(Ordering::SeqCst));
+    eprintln!(
+        "[fit_auth] requested height={height} mode={}",
+        PANEL_MODE.load(Ordering::SeqCst)
+    );
     if PANEL_MODE.load(Ordering::SeqCst) != 1 {
         return;
     }
