@@ -932,7 +932,8 @@ export function createCenter(host: CenterHost): Center {
       const hostEl = root.parentElement;
       let t = '', w0 = '', h0 = '';
       if (hostEl) {
-        t = hostEl.style.transition; w0 = hostEl.style.width; h0 = hostEl.style.height;
+        const cs = getComputedStyle(hostEl);
+        t = hostEl.style.transition; w0 = cs.width; h0 = cs.height;
         hostEl.style.transition = 'none';
         hostEl.style.width = `${w}px`;
         hostEl.style.height = 'auto';
@@ -959,7 +960,11 @@ export function createCenter(host: CenterHost): Center {
       if (tab !== 'new') setTab('new');
       window.setTimeout(() => form?.title.focus({ preventScroll: true }), 40);
     },
-    hide() { dragging = false; root.classList.remove('dragover'); root.querySelectorAll('.ghost').forEach((g) => g.remove()); },
+    hide() {
+      ro.disconnect();
+      window.clearTimeout(sizeTimer);
+      dragging = false; root.classList.remove('dragover'); root.querySelectorAll('.ghost').forEach((g) => g.remove());
+    },
     refreshChrome,
     async drop(paths) {
       const target: Att[] | null = tab === 'tasks' && view.kind === 'submit' && sub && !sub.busy ? sub.files : tab === 'new' && form ? form.files : null;

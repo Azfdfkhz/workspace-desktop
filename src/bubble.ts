@@ -197,11 +197,13 @@ const PEEK_W = 584 + 22 + 20 + 3;
 const isOpen = () => !isBubble() && (dragging || (state.island.expand_on_hover && hover) || pinned || focused);
 
 function measure(fixedW?: number): { w: number; h: number } {
-  const t = el.style.transition; const w0 = el.style.width; const h0 = el.style.height;
+  const cs = getComputedStyle(el);
+  const cw = cs.width; const ch = cs.height;
+  const t = el.style.transition;
   el.style.transition = 'none'; el.style.width = fixedW ? `${fixedW}px` : 'max-content'; el.style.height = 'auto';
   const r = el.getBoundingClientRect();
   const out = { w: Math.ceil(r.width), h: Math.ceil(r.height) };
-  el.style.width = w0; el.style.height = h0; void el.offsetWidth; el.style.transition = t;
+  el.style.width = cw; el.style.height = ch; void el.offsetWidth; el.style.transition = t;
   return out;
 }
 

@@ -135,15 +135,17 @@ pub fn island_resize(app: &AppHandle, width: f64, height: f64) -> (f64, f64) {
     let r = mon_rect(&m);
     let x = r.x + (r.w - nw) / 2;
     let y = r.y;
-    let same = matches!(
-        (w.outer_position(), w.outer_size()),
-        (Ok(p), Ok(s)) if s.width as i32 == nw && s.height as i32 == nh && p.x == x && p.y == y
-    );
-    if !same {
-        let _ = w.set_resizable(true);
-        let _ = w.set_min_size(Some(PhysicalSize::new(40u32, 24u32)));
-        let _ = w.set_max_size(None::<PhysicalSize<u32>>);
+    let (same_pos, same_size) = match (w.outer_position(), w.outer_size()) {
+        (Ok(p), Ok(s)) => (
+            p.x == x && p.y == y,
+            s.width as i32 == nw && s.height as i32 == nh,
+        ),
+        _ => (false, false),
+    };
+    if !same_size {
         let _ = w.set_size(PhysicalSize::new(nw as u32, nh as u32));
+    }
+    if !same_pos {
         let _ = w.set_position(PhysicalPosition::new(x, y));
     }
     if BUBBLE_PENDING_SHOW.swap(false, Ordering::SeqCst) {
