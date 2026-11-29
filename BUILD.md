@@ -51,3 +51,18 @@ Target `nsis` hanya untuk Windows (diabaikan di Linux). Untuk Windows build di m
 - **Tampilan lama muncul** → instance lama masih jalan (single-instance): `pkill -f workspace-desktop`.
 - **Jendela login masih terlalu tinggi** → jalankan `npm run tauri:dev`, buka layar login, salin baris `[fit_auth] ...` dari terminal.
 - **`@apply ... circular dependency`** → jangan taruh kelas utility (`.gap-2`, dst.) di selector CSS custom; pakai `[class~="gap-2"]`.
+
+## Build Windows lewat GitHub (tanpa mesin Windows)
+1. Buat repo GitHub (boleh private), lalu push seluruh isi proyek ini (folder `.github/` ikut).
+   ```
+   git init && git add . && git commit -m "workspace desktop"
+   git branch -M main
+   git remote add origin https://github.com/<user>/<repo>.git
+   git push -u origin main
+   ```
+2. (Opsional) Settings → Secrets and variables → Actions → tab **Variables** → tambah `WORKSPACE_SERVER_URL` = URL web app Anda.
+3. Buka tab **Actions** → **Build Windows installer** → **Run workflow**. (Atau `git tag v0.1.0 && git push origin v0.1.0`.)
+4. Tunggu ±8–15 menit (build pertama paling lama). Setelah hijau, buka run-nya → bagian **Artifacts** → unduh `Workspace-windows-installer` (zip berisi `Workspace_0.1.0_x64-setup.exe`).
+5. Jalankan installer (mode per-user, tanpa admin). WebView2 diunduh otomatis bila belum ada (Windows 10/11 biasanya sudah).
+
+Jika merah: buka langkah **Cek kompilasi Rust** / **typecheck**, salin error-nya dan kirim ke saya. Windows SmartScreen bisa memperingatkan "unknown publisher" karena installer belum ditandatangani — pilih *More info → Run anyway*.

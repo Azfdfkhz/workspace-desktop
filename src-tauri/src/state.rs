@@ -101,6 +101,36 @@ pub struct IslandCfg {
     pub animation_enabled: bool,
     pub expand_on_hover: bool,
     pub clock_24h: bool,
+    /// "island" (capsule, top center) | "bubble" (round floating bubble). PRD FR-031.
+    pub display_mode: String,
+    /// Keep the island above other windows (PRD FR-034).
+    pub always_on_top: bool,
+    /// Collapse the task center automatically when the pointer is away (PRD FR-035).
+    pub auto_collapse: bool,
+    /// Seconds without interaction before auto-collapse (clamped 3..=120).
+    pub auto_collapse_delay: u32,
+    /// 0.4..=1.0 (PRD FR-036).
+    pub opacity: f64,
+    /// Size of the expanded task center in logical px (PRD FR-033).
+    pub expanded_width: u32,
+    pub expanded_height: u32,
+    /// Hide the idle capsule until the pointer is over it (only the tray/hover reveals it).
+    pub stealth: bool,
+}
+impl IslandCfg {
+    /// Keep hand-edited / future values inside sane bounds.
+    pub fn sanitize(&mut self) {
+        if self.display_mode != "bubble" {
+            self.display_mode = "island".into();
+        }
+        if self.behavior != "compact" {
+            self.behavior = "auto".into();
+        }
+        self.auto_collapse_delay = self.auto_collapse_delay.clamp(3, 120);
+        self.opacity = if self.opacity.is_finite() { self.opacity.clamp(0.4, 1.0) } else { 1.0 };
+        self.expanded_width = self.expanded_width.clamp(440, 900);
+        self.expanded_height = self.expanded_height.clamp(360, 720);
+    }
 }
 impl Default for IslandCfg {
     fn default() -> Self {
@@ -112,6 +142,14 @@ impl Default for IslandCfg {
             animation_enabled: true,
             expand_on_hover: true,
             clock_24h: true,
+            display_mode: "island".into(),
+            always_on_top: true,
+            auto_collapse: true,
+            auto_collapse_delay: 20,
+            opacity: 1.0,
+            expanded_width: 580,
+            expanded_height: 540,
+            stealth: false,
         }
     }
 }

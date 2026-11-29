@@ -3,7 +3,7 @@ import { ipc, on, errMsg, type Me, type Notif, type Priority, type Status, type 
 import { Empty, ErrorBox, Field, Header, Info, PriorityBadge, Spinner, StatusBadge, STATUS_LABEL, fmtDate, fmtSize, useAsync, useBusy, Confirm } from '../ui';
 
 type Go = (view: View, id?: string) => void;
-const ACTIVE = 'not_started,todo,in_progress,in_review,revision';
+const ACTIVE = 'pending_approval,not_started,todo,in_progress,in_review,revision';
 const q = (o: Record<string, string | number | undefined>) =>
   Object.entries(o).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&');
 

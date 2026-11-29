@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
-export type Status = 'not_started' | 'todo' | 'in_progress' | 'in_review' | 'revision' | 'completed' | 'cancelled';
+export type Status = 'pending_approval' | 'not_started' | 'todo' | 'in_progress' | 'in_review' | 'revision' | 'completed' | 'cancelled';
 export type Priority = 'low' | 'medium' | 'high' | 'urgent';
 export type Role = 'leader' | 'management' | 'member';
 export type Phase = 'setup' | 'locked' | 'login' | 'ready';
@@ -12,6 +12,10 @@ export type Me = {
 export type TaskSummary = {
   id: string; title: string; status: Status; priority: Priority; due_at: string | null; overdue: boolean;
   project: { id: string; name: string } | null; assignees: { user_id: string; display_name: string }[];
+  /** PRD v2: "Pemberi tugas". Optional until the backend sends it. */
+  created_by?: { user_id: string; display_name: string } | null;
+  /** PRD v2: progress (checklist). Optional until the backend sends it. */
+  progress?: { done: number; total: number } | null;
 };
 export type Attachment = {
   id: string; source_type: 'supabase' | 'google_drive' | 'external_link' | 'text'; file_name: string | null; mime_type: string | null;
@@ -24,12 +28,17 @@ export type TaskDetail = TaskSummary & {
   latest_submission: { id: string; number: number; message: string | null; submitted_at: string; submitted_by_name: string; attachments: Attachment[] } | null;
   latest_review: { decision: 'approved' | 'revision_requested'; feedback: string | null; reviewed_at: string; reviewer_name: string } | null;
   allowed_status: Status[]; can_submit: boolean; can_review: boolean;
+  /** PRD v2: linked Google Drive folder. Optional until the backend sends it. */
+  drive_folder?: { id: string; name: string; url: string | null } | null;
 };
 export type Notif = { id: string; event_type: string; title: string; resource_type: string | null; resource_id: string | null; read_at: string | null; created_at: string };
 export type ShortcutCfg = { key: string; enabled: boolean };
 export type IslandSettings = {
   behavior: 'auto' | 'compact'; show_clock: boolean; show_task_indicator: boolean; show_notification_count: boolean;
   animation_enabled: boolean; expand_on_hover: boolean; clock_24h: boolean;
+  display_mode: 'island' | 'bubble'; always_on_top: boolean; auto_collapse: boolean; auto_collapse_delay: number;
+  opacity: number; expanded_width: number; expanded_height: number;
+  stealth: boolean;
 };
 export type WindowSettings = { position: { x: number; y: number } | null; size: { width: number; height: number } | null; snap_enabled: boolean; last_monitor: string | null };
 export type PendingDrop = { files?: { path: string; name: string; size: number }[]; link?: string | null } | null;
@@ -78,6 +87,8 @@ export const ipc = {
   wsLogout: () => call<object>('ws_logout'),
   api: <T = unknown>(method: string, path: string, body?: unknown) => call<T>('api_request', { method, path, body: body ?? null }),
   refreshMe: () => call<Me>('refresh_me'),
+  checkFiles: (paths: string[]) => call<{ files: { path: string; name: string; size: number }[]; skipped: number }>('check_files', { paths }),
+  islandFocus: () => call<object>('island_focus'),
   pickFile: () => call<{ path: string; name: string; size: number } | null>('pick_file'),
   uploadFile: (task_id: string, path: string) => call<{ version_id: string; file_name: string }>('upload_file', { taskId: task_id, task_id, path }),
   openWeb: (path?: string) => call<object>('open_web', { path: path ?? null }),

@@ -1,24 +1,30 @@
 name: Build Windows installer
 on:
-  workflow_dispatch:
+  workflow_dispatch:        # tombol "Run workflow" di tab Actions
   push:
-    tags: ['v*']
+    tags: ['v*']            # atau push tag, mis. v0.1.0
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
+        with: { node-version: 20, cache: npm }
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with: { workspaces: './src-tauri -> target' }
-      - run: npm install
-      - run: npm run tauri:build
+      - run: npm ci || npm install
+        shell: bash
+      - run: npm run typecheck
+      - name: Cek kompilasi Rust (error muncul di sini lebih jelas)
+        run: cargo check --manifest-path src-tauri/Cargo.toml
+      - run: npm run tauri:build -- --bundles nsis
         env:
-          # Opsional: isi di Settings > Secrets and variables > Actions > Variables
+          # Opsional: Settings > Secrets and variables > Actions > Variables > WORKSPACE_SERVER_URL
           VITE_DEFAULT_SERVER_URL: ${{ vars.WORKSPACE_SERVER_URL }}
       - uses: actions/upload-artifact@v4
         with:
           name: Workspace-windows-installer
           path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 30

@@ -1,10 +1,14 @@
 // Dynamic Island (vanilla TS on purpose: always alive, no React). PRD FR-03..FR-08 + design "glass island".
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { createCenter } from './island/center';
 
 type IslandCfg = {
   behavior: 'auto' | 'compact'; show_clock: boolean; show_task_indicator: boolean; show_notification_count: boolean;
   animation_enabled: boolean; expand_on_hover: boolean; clock_24h: boolean;
+  display_mode: 'island' | 'bubble'; always_on_top: boolean; auto_collapse: boolean; auto_collapse_delay: number;
+  opacity: number; expanded_width: number; expanded_height: number;
+  stealth: boolean;
 };
 type S = {
   locked: boolean; offline: boolean; unread: number; phase: string;
@@ -20,11 +24,14 @@ const PAD_W = 24; const PAD_H = 22; // window = capsule + padding declared in bu
 let state: S = {
   locked: false, offline: false, unread: 0, phase: 'locked', activeTasks: 0, overdueTasks: 0, inReview: 0, revision: 0,
   nextDue: null, lastUpdated: null, people: [], peopleMore: 0,
-  island: { behavior: 'auto', show_clock: true, show_task_indicator: true, show_notification_count: true, animation_enabled: true, expand_on_hover: true, clock_24h: true },
+  island: { behavior: 'auto', show_clock: true, show_task_indicator: true, show_notification_count: true, animation_enabled: true, expand_on_hover: true, clock_24h: true,
+    display_mode: 'island', always_on_top: true, auto_collapse: true, auto_collapse_delay: 20, opacity: 1, expanded_width: 580, expanded_height: 540, stealth: false },
 };
 let hover = false; let pinned = false; let focused = false; let dragging = false;
+let alertMsg: { text: string; kind: 'bad' | 'info' } | null = null; let alertTimer: number | undefined; let lastMode = '';
+let centerOpen = false; let collapseTimer: number | undefined; let pointerInside = false;
 let dropMsg: { text: string; kind: 'ok' | 'err' } | null = null; let dropTimer: number | undefined;
-let curW = 0; let curH = 0; let token = 0; let rendering = false;
+let curW = 0; let curH = 0; let winW = 0; let winH = 0; let token = 0; let rendering = false;
 let hoverTimer: number | undefined; let lastLive = '';
 
 // ---------- helpers ----------
@@ -60,7 +67,34 @@ const AV_COLORS = ['#6d8cf5', '#59c08a', '#e57f7f', '#a98be8', '#e5a95c'];
 const avColor = (i: string) => AV_COLORS[[...i].reduce((a, c) => a + c.charCodeAt(0), 0) % AV_COLORS.length];
 
 // ---------- compact ----------
+const isBubble = () => state.island.display_mode === 'bubble';
+
+// Floating Bubble (PRD FR-031): a round button with the clock, a status dot and the notification count.
+function bubbleRow(): HTMLElement {
+  const { locked, offline, unread, island: i } = state;
+  const row = h('div', 'row bmrow');
+  if (locked) { row.append(svg(ICON.lock, 20, 'lock')); return row; }
+  if (i.show_clock) row.append(clockEl()); else row.append(svg(ICON.clock, 22));
+  row.append(h('span', `dot bmdot ${offline ? 'ring' : dotKind()}`.trim()));
+  if (unread > 0) row.append(h('span', 'notif', unread > 99 ? '99+' : String(unread)));
+  return row;
+}
+
+// Short alert pill (like Ripple's quick alerts): a new notification or a newly overdue task.
+function alertRow(): HTMLElement {
+  const row = h('div', 'row');
+  row.append(h('span', `dot ${alertMsg!.kind === 'bad' ? 'bad' : ''}`.trim()), h('span', 'seg', alertMsg!.text));
+  return row;
+}
+function raiseAlert(text: string, kind: 'bad' | 'info') {
+  if (centerOpen || state.locked || isBubble()) return;
+  alertMsg = { text, kind };
+  window.clearTimeout(alertTimer);
+  alertTimer = window.setTimeout(() => { alertMsg = null; render(); }, 5000);
+}
+
 function compactRow(): HTMLElement {
+  if (isBubble()) return bubbleRow();
   const { island: i, locked, offline, unread, activeTasks: act, overdueTasks: od } = state;
   const row = h('div', 'row');
   if (locked) { row.append(svg(ICON.lock, 15, 'lock')); row.append(i.show_clock ? clockEl() : h('span', 'muted', 'Terkunci')); return row; }
@@ -110,7 +144,7 @@ function expandedView(): HTMLElement {
   }
 
   const right = h('div', locked ? 'xr locked' : 'xr');
-  const open = h('button', 'openbtn'); open.type = 'button'; open.dataset.act = 'open'; open.title = 'Buka Workspace'; open.setAttribute('aria-label', 'Buka Workspace'); open.append(svg(ICON.arrow, 16));
+  const open = h('button', 'openbtn'); open.type = 'button'; open.dataset.act = 'open'; open.title = 'Buka Aplikasi'; open.setAttribute('aria-label', 'Buka Aplikasi'); open.append(svg(ICON.arrow, 16));
   const zone = h('button', `drop${dragging ? ' over' : ''}${dropMsg ? ` ${dropMsg.kind}` : ''}`); zone.type = 'button'; zone.dataset.act = 'pick';
   zone.setAttribute('aria-label', 'Lampirkan file: seret file ke sini atau klik untuk memilih');
   zone.append(svg(ICON.drop, 22));
@@ -122,46 +156,109 @@ function expandedView(): HTMLElement {
   return x;
 }
 
-// ---------- layout / animation ----------
-const isOpen = () => dragging || (state.island.expand_on_hover && hover) || pinned || focused;
+// ---------- task center (PRD v2: expanded island with 3 tabs) ----------
+const center = createCenter({
+  close: () => closeCenter(),
+  openApp: (view, id) => { invoke('panel_open', { view, id }).catch(() => {}); closeCenter(); },
+  clock24: () => state.island.clock_24h,
+  clockText: () => clockText(),
+  unread: () => state.unread,
+  resize: () => { if (centerOpen) render(); },
+});
+function openCenter() {
+  if (state.locked) { invoke('bubble_toggle').catch(() => {}); return; } // locked: bring up the unlock screen
+  centerOpen = true; hover = false; pinned = false;
+  render(); center.show();
+  invoke('island_focus').catch(() => {});
+}
+function closeCenter() {
+  if (!centerOpen) return;
+  centerOpen = false; focused = false; window.clearTimeout(collapseTimer);
+  (document.activeElement as HTMLElement | null)?.blur?.();
+  center.hide(); render();
+}
+// Auto-collapse (FR-008/FR-035): only while the pointer is away. Never while a drag, upload, save, dialog,
+// or a file-drop screen is active (the user may be fetching a file from another window).
+function armCollapse() {
+  window.clearTimeout(collapseTimer);
+  if (!centerOpen || !state.island.auto_collapse || pointerInside) return;
+  collapseTimer = window.setTimeout(() => {
+    if (!centerOpen || pointerInside) return;
+    const a = document.activeElement as HTMLElement | null;
+    if (center.busy() || (a && el.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) { armCollapse(); return; }
+    closeCenter();
+  }, Math.max(3, state.island.auto_collapse_delay) * 1000);
+}
 
-function measure(): { w: number; h: number } {
+// ---------- layout / animation ----------
+// The hover preview has a fixed width: measuring a grid with max-content gave a too-narrow capsule in WebKitGTK.
+const PEEK_W = 584 + 22 + 20 + 3;
+const isOpen = () => !isBubble() && (dragging || (state.island.expand_on_hover && hover) || pinned || focused);
+
+function measure(fixedW?: number): { w: number; h: number } {
   const t = el.style.transition; const w0 = el.style.width; const h0 = el.style.height;
-  el.style.transition = 'none'; el.style.width = 'max-content'; el.style.height = 'auto';
+  el.style.transition = 'none'; el.style.width = fixedW ? `${fixedW}px` : 'max-content'; el.style.height = 'auto';
   const r = el.getBoundingClientRect();
   const out = { w: Math.ceil(r.width), h: Math.ceil(r.height) };
   el.style.width = w0; el.style.height = h0; void el.offsetWidth; el.style.transition = t;
   return out;
 }
 
-function render() {
-  const open = isOpen();
-  el.classList.toggle('open', open);
-  el.classList.toggle('noanim', !animated());
-  rendering = true;
-  el.replaceChildren(open ? expandedView() : compactRow());
-  queueMicrotask(() => { rendering = false; });
-  const { w, h: hh } = measure();
-  const tk = ++token;
-  const winW = w + PAD_W; const winH = hh + PAD_H;
-  const grow = w > curW || hh > curH || curW === 0;
-  const setBox = () => { el.style.width = `${w}px`; el.style.height = `${hh}px`; };
-  if (grow || !animated()) {
-    // Grow: enlarge the transparent window first, then animate the capsule into it.
-    invoke('island_resize', { width: winW, height: winH }).catch(() => {}).finally(() => { if (tk === token) requestAnimationFrame(setBox); });
-  } else {
-    // Shrink: animate the capsule first, then shrink the window once the transition is done.
-    setBox();
-    window.setTimeout(() => { if (tk === token) invoke('island_resize', { width: winW, height: winH }).catch(() => {}); }, 400);
-  }
-  curW = w; curH = hh;
-  announce();
+function centerBox(): { w: number; h: number } {
+  const c = state.island;
+  const maxW = Math.max(360, window.screen.availWidth - 48 - PAD_W);
+  const maxH = Math.max(320, window.screen.availHeight - 80 - PAD_H);
+  // Width/height follow the open screen (per-tab sizes), capped by the user's size settings and the monitor.
+  const t = center.size(Math.min(c.expanded_width, maxW), Math.min(c.expanded_height, maxH));
+  // Hysteresis: ignore small height changes while content loads, so the capsule doesn't twitch.
+  if (lastMode === 'center' && t.w === curW && Math.abs(t.h - curH) < 30) return { w: curW, h: curH };
+  return t;
 }
 
-function announce() {
+function render() {
+  const mode: 'center' | 'peek' | 'compact' = centerOpen && !state.locked ? 'center' : isOpen() ? 'peek' : 'compact';
+  const alerting = mode === 'compact' && !isBubble() && !!alertMsg && !state.locked;
+  el.classList.toggle('stealth', state.island.stealth && mode === 'compact' && !alerting && !state.locked);
+  el.classList.toggle('al-bad', alerting && alertMsg!.kind === 'bad');
+  el.classList.toggle('al-info', alerting && alertMsg!.kind === 'info');
+  el.classList.toggle('od', mode !== 'center' && state.overdueTasks > 0 && !state.locked);
+  el.classList.toggle('open', mode === 'peek');
+  el.classList.toggle('center', mode === 'center');
+  el.classList.toggle('bm', mode === 'compact' && isBubble());
+  el.classList.toggle('noanim', !animated());
+  el.style.setProperty('--op', String(Math.min(1, Math.max(0.4, state.island.opacity))));
+  rendering = true;
+  if (mode === 'center') { if (!el.contains(center.root)) el.replaceChildren(center.root); center.refreshChrome(); }
+  else el.replaceChildren(mode === 'peek' ? expandedView() : alerting ? alertRow() : compactRow());
+  queueMicrotask(() => { rendering = false; });
+  const { w, h: hh } = mode === 'center' ? centerBox() : mode === 'peek' ? measure(PEEK_W) : measure();
+  if (mode === 'center' && lastMode === 'center' && w === curW && hh === curH) { announce(true); return; } // content re-render, same size
+  lastMode = mode;
+  const tk = ++token;
+  const tW = w + PAD_W; const tH = hh + PAD_H;
+  const needW = Math.max(winW, tW); const needH = Math.max(winH, tH);
+  const setBox = () => { el.style.width = `${w}px`; el.style.height = `${hh}px`; };
+  // The window never shrinks before the capsule transition ends, so nothing is clipped mid-animation.
+  const finish = () => window.setTimeout(() => {
+    if (tk !== token || (winW <= tW && winH <= tH)) return;
+    winW = tW; winH = tH;
+    invoke('island_resize', { width: tW, height: tH }).catch(() => {});
+  }, animated() ? 460 : 30);
+  if (needW > winW || needH > winH || winW === 0) {
+    winW = needW; winH = needH;
+    invoke('island_resize', { width: needW, height: needH }).catch(() => {}).finally(() => {
+      if (tk === token) requestAnimationFrame(() => { setBox(); finish(); });
+    });
+  } else { setBox(); finish(); }
+  curW = w; curH = hh;
+  announce(mode === 'center');
+}
+
+function announce(inCenter: boolean) {
   const { activeTasks: a, overdueTasks: o, unread, locked, offline } = state;
   const msg = locked ? 'Workspace terkunci' : `${a} task aktif, ${o} terlambat, ${unread} notifikasi baru${offline ? ', offline' : ''}`;
-  el.title = msg; el.setAttribute('aria-label', `Buka Workspace. ${msg}`);
+  if (inCenter) { el.removeAttribute('title'); el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Pusat tugas Workspace'); }
+  else { el.removeAttribute('title'); el.setAttribute('role', 'button'); el.setAttribute('aria-label', `Perbesar island. ${msg}`); }
   if (msg !== lastLive) { lastLive = msg; live.textContent = msg; }
 }
 
@@ -172,10 +269,16 @@ function tickClock() {
   window.setTimeout(tickClock, 60000 - (Date.now() % 60000) + 50);
 }
 
-const signature = () => JSON.stringify([state.activeTasks, state.overdueTasks, state.inReview, state.revision, state.unread, state.locked, state.offline, state.nextDue, state.lastUpdated, state.people, state.peopleMore, state.island]);
+const signature = () => JSON.stringify([centerOpen, state.activeTasks, state.overdueTasks, state.inReview, state.revision, state.unread, state.locked, state.offline, state.nextDue, state.lastUpdated, state.people, state.peopleMore, state.island]);
 function setState(s: Partial<S>) {
   const before = signature();
+  const prev = { unread: state.unread, overdue: state.overdueTasks, ready: state.phase === 'ready' };
   state = { ...state, ...s, island: { ...state.island, ...(s.island ?? {}) } };
+  if (prev.ready && !state.locked) {
+    if (state.overdueTasks > prev.overdue) raiseAlert(`${state.overdueTasks} tugas terlambat`, 'bad');
+    else if (state.unread > prev.unread) raiseAlert(`${state.unread} notifikasi baru`, 'info');
+  }
+  if (state.locked && centerOpen) { centerOpen = false; center.hide(); }
   if (signature() !== before) render();
 }
 
@@ -198,25 +301,37 @@ async function pickFile() {
   if (state.locked) { invoke('panel_open', {}).catch(() => {}); return; }
   try { const f = await invoke<{ path: string } | null>('pick_file'); if (f) await attach([f.path], null); } catch (e) { flash(errText(e), 'err'); }
 }
-listen<{ paths: string[] }>('tauri://drag-enter', () => { dragging = true; render(); });
-listen('tauri://drag-leave', () => { dragging = false; render(); });
-listen<{ paths: string[] }>('tauri://drag-drop', (e) => { dragging = false; void attach(e.payload?.paths ?? [], null); });
+listen<{ paths: string[] }>('tauri://drag-enter', () => { if (centerOpen) center.setDragOver(true); else { dragging = true; render(); } });
+listen('tauri://drag-leave', () => { if (centerOpen) center.setDragOver(false); else { dragging = false; render(); } });
+listen<{ paths: string[] }>('tauri://drag-drop', (e) => {
+  const paths = e.payload?.paths ?? [];
+  if (centerOpen) { center.setDragOver(false); void center.drop(paths); return; }
+  dragging = false; void attach(paths, null);
+});
 window.addEventListener('paste', (e) => {
+  // Inside the center a focused text field keeps its normal paste behaviour.
+  if (centerOpen && (e.target as HTMLElement | null)?.closest?.('input,textarea,select')) return;
   const t = e.clipboardData?.getData('text/plain')?.trim() ?? '';
-  if (/^https?:\/\/\S+$/i.test(t)) { e.preventDefault(); void attach([], t); }
+  if (/^https?:\/\/\S+$/i.test(t)) { e.preventDefault(); if (centerOpen) center.paste(t); else void attach([], t); }
 });
 
 // ---------- interaction ----------
 const setHover = (v: boolean) => {
   window.clearTimeout(hoverTimer);
-  hoverTimer = window.setTimeout(() => { if (hover !== v) { hover = v; render(); } }, v ? 140 : 320);
+  hoverTimer = window.setTimeout(() => { if (hover !== v) { hover = v; if (!centerOpen) render(); } }, v ? 140 : 320);
 };
-el.addEventListener('mouseenter', () => setHover(true));
-el.addEventListener('mouseleave', () => setHover(false));
+el.addEventListener('mouseenter', () => { pointerInside = true; window.clearTimeout(collapseTimer); setHover(true); });
+el.addEventListener('mouseleave', () => { pointerInside = false; armCollapse(); setHover(false); });
+// "Click outside" (FR-008): the island window lost focus. Skipped while something must stay open.
+window.addEventListener('blur', () => { if (centerOpen && !center.busy()) closeCenter(); });
 // focusin/focusout so tabbing from the capsule to its chips keeps it expanded; ignore the blur caused by our own re-render.
 el.addEventListener('focusin', () => { if (!focused) { focused = true; render(); } });
 el.addEventListener('focusout', (e) => { if (!rendering && focused && !el.contains(e.relatedTarget as Node | null)) { focused = false; render(); } });
-el.addEventListener('contextmenu', (e) => { e.preventDefault(); pinned = !pinned; render(); });
+el.addEventListener('contextmenu', (e) => {
+  const t = e.target as HTMLElement;
+  if (centerOpen && t.closest('input,textarea')) return; // keep the native copy/paste menu in text fields
+  e.preventDefault(); if (centerOpen || isBubble()) return; pinned = !pinned; render();
+});
 
 function doAct(a: string) {
   if (a === 'pick') void pickFile();
@@ -226,20 +341,26 @@ function doAct(a: string) {
 let down: { x: number; y: number } | null = null; let dragged = false; let downAct: string | null = null;
 el.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
+  const tgt = e.target as HTMLElement;
+  if (centerOpen) { down = null; return; } // the center is plain UI; nothing here moves the window
   down = { x: e.screenX, y: e.screenY }; dragged = false;
-  downAct = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act ?? null;
+  downAct = tgt.closest<HTMLElement>('[data-act]')?.dataset.act ?? null;
 });
+// The island is pinned at the top center: no window dragging. A press that wanders off is not a click.
 window.addEventListener('mousemove', (e) => {
-  if (!down || dragged || downAct) return; // buttons never start a window drag
-  if (Math.hypot(e.screenX - down.x, e.screenY - down.y) > 4) { dragged = true; down = null; invoke('bubble_start_drag').catch(() => {}); }
+  if (!down || dragged || downAct) return;
+  if (Math.hypot(e.screenX - down.x, e.screenY - down.y) > 6) { dragged = true; down = null; }
 });
 window.addEventListener('mouseup', () => {
-  if (down && !dragged) { if (downAct) doAct(downAct); else invoke('bubble_toggle').catch(() => {}); }
+  if (centerOpen) { down = null; downAct = null; return; }
+  // A plain click only enlarges the island; the main app opens through "Buka Aplikasi" (PRD FR-003/FR-004).
+  if (down && !dragged) { if (downAct) doAct(downAct); else openCenter(); }
   down = null; downAct = null;
 });
 el.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
-  if ((e.key === 'Enter' || e.key === ' ') && t === el) { e.preventDefault(); invoke('bubble_toggle').catch(() => {}); }
+  if (centerOpen) { if (e.key === 'Escape') { e.preventDefault(); if (!center.back()) closeCenter(); } return; }
+  if ((e.key === 'Enter' || e.key === ' ') && t === el) { e.preventDefault(); openCenter(); }
   else if ((e.key === 'Enter' || e.key === ' ') && t.dataset.act) { e.preventDefault(); doAct(t.dataset.act); }
   if (e.key === 'Escape') { pinned = false; el.blur(); }
 });

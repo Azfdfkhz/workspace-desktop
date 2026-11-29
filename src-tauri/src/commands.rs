@@ -233,8 +233,12 @@ fn ext_of(name: &str) -> String {
 pub async fn pick_file(app: AppHandle) -> CmdResult<Value> {
     ensure_unlocked(&app.state::<AppState>())?;
     let panel = app.get_webview_window("panel");
+    let island = app.get_webview_window("bubble");
     if let Some(p) = &panel {
         let _ = p.set_always_on_top(false); // native dialog must not hide behind the panel
+    }
+    if let Some(b) = &island {
+        let _ = b.set_always_on_top(false); // ... nor behind the expanded island
     }
     let a = app.clone();
     let picked = tauri::async_runtime::spawn_blocking(move || {
@@ -247,6 +251,10 @@ pub async fn pick_file(app: AppHandle) -> CmdResult<Value> {
     .map_err(CmdError::internal)?;
     if let Some(p) = &panel {
         let _ = p.set_always_on_top(true);
+    }
+    if let Some(b) = &island {
+        let top = app.state::<AppState>().settings.lock().unwrap().island.always_on_top;
+        let _ = b.set_always_on_top(top);
     }
     let Some(fp) = picked else {
         return Ok(Value::Null);
@@ -266,12 +274,8 @@ pub async fn pick_file(app: AppHandle) -> CmdResult<Value> {
     Ok(json!({ "path": path.to_string_lossy(), "name": name, "size": size }))
 }
 
-/// Files/link dropped on the island: validate like `pick_file`, remember them, open the task list.
-/// SubmitWork consumes them (pending_drop) so the user only has to choose the task.
-#[tauri::command(rename_all = "snake_case")]
-pub fn island_drop(app: AppHandle, paths: Vec<String>, link: Option<String>) -> CmdResult<Value> {
-    let st = app.state::<AppState>();
-    ensure_unlocked(&st)?;
+/// Validate dropped paths exactly like `pick_file` (type, size, regular file). Max 10 entries.
+fn validate_paths(paths: &[String]) -> (Vec<Value>, u32) {
     let mut files: Vec<Value> = Vec::new();
     let mut skipped = 0u32;
     for p in paths.iter().take(10) {
@@ -288,6 +292,25 @@ pub fn island_drop(app: AppHandle, paths: Vec<String>, link: Option<String>) -> 
             _ => skipped += 1,
         }
     }
+    skipped += paths.len().saturating_sub(10) as u32;
+    (files, skipped)
+}
+
+/// Dropped files for the expanded island (attachments): validated here, nothing is stored or opened.
+#[tauri::command(rename_all = "snake_case")]
+pub fn check_files(app: AppHandle, paths: Vec<String>) -> CmdResult<Value> {
+    ensure_unlocked(&app.state::<AppState>())?;
+    let (files, skipped) = validate_paths(&paths);
+    Ok(json!({ "files": files, "skipped": skipped }))
+}
+
+/// Files/link dropped on the island: validate like `pick_file`, remember them, open the task list.
+/// SubmitWork consumes them (pending_drop) so the user only has to choose the task.
+#[tauri::command(rename_all = "snake_case")]
+pub fn island_drop(app: AppHandle, paths: Vec<String>, link: Option<String>) -> CmdResult<Value> {
+    let st = app.state::<AppState>();
+    ensure_unlocked(&st)?;
+    let (files, skipped) = validate_paths(&paths);
     let link = link
         .map(|l| l.trim().to_string())
         .filter(|l| (l.starts_with("http://") || l.starts_with("https://")) && l.len() <= 2048 && !l.contains(char::is_whitespace));
@@ -369,8 +392,7 @@ pub async fn upload_file(app: AppHandle, task_id: String, path: String) -> CmdRe
                 Ok(n) => {
                     buf.truncate(n);
                     let sent = sent + n as u64;
-                    let _ = a.emit_to(
-                        "panel",
+                    let _ = a.emit(
                         "upload-progress",
                         json!({ "path": p, "sent": sent, "total": size }),
                     );
@@ -462,13 +484,25 @@ pub fn save_settings(app: AppHandle, patch: Value) -> CmdResult<Settings> {
         }
     }
     merge(&mut v, &patch);
-    let ns: Settings =
+    let mut ns: Settings =
         serde_json::from_value(v).map_err(|e| CmdError::new("validation", e.to_string()))?;
-    let vis_changed = ns.bubble_visible != st.settings.lock().unwrap().bubble_visible;
+    ns.island.sanitize();
+    let (vis_changed, top_changed) = {
+        let cur = st.settings.lock().unwrap();
+        (
+            ns.bubble_visible != cur.bubble_visible,
+            ns.island.always_on_top != cur.island.always_on_top,
+        )
+    };
     *st.settings.lock().unwrap() = ns.clone();
     st.save_settings();
     if vis_changed {
         windows::set_bubble_visible(&app, ns.bubble_visible);
+    }
+    if top_changed {
+        if let Some(w) = app.get_webview_window("bubble") {
+            let _ = w.set_always_on_top(ns.island.always_on_top);
+        }
     }
     let _ = app.emit("settings-changed", &ns);
     broadcast(&app, &st); // the island re-reads its preferences from the payload
@@ -546,6 +580,15 @@ pub fn panel_mode(app: AppHandle, mode: String) -> Value {
     json!({})
 }
 
+/// Give the expanded island keyboard focus (needed to type in the new-task form).
+#[tauri::command(rename_all = "snake_case")]
+pub fn island_focus(app: AppHandle) -> Value {
+    if let Some(w) = app.get_webview_window("bubble") {
+        let _ = w.set_focus();
+    }
+    json!({})
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub fn bubble_toggle(app: AppHandle) -> Value {
     windows::toggle_panel(&app);
@@ -555,12 +598,6 @@ pub fn bubble_toggle(app: AppHandle) -> Value {
 #[tauri::command(rename_all = "snake_case")]
 pub fn bubble_set_visible(app: AppHandle, visible: bool) -> Value {
     windows::set_bubble_visible(&app, visible);
-    json!({})
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub fn bubble_start_drag(window: tauri::WebviewWindow) -> Value {
-    let _ = window.start_dragging();
     json!({})
 }
 

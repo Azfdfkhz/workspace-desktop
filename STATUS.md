@@ -1,4 +1,49 @@
-# STATUS — Workspace Desktop (PRD: Adaptive Dynamic Island & Workspace UI/UX)
+# STATUS — Workspace Desktop
+
+## PRD v2.0 — Dynamic Island Task Control Center (update terbaru)
+**Arah:** klik island hanya memperbesar panel (FR-003); aplikasi utama (panel 1040×720 lama) hanya dibuka lewat tombol **Buka Aplikasi** (FR-004).
+
+## Island dikunci (perubahan terbaru)
+- Posisi **tetap di tengah atas** monitor utama, tidak bisa digeser (drag dan posisi tersimpan dihapus; `island_resize` selalu memusatkan jendela dan menempelkannya ke tepi atas).
+- Warna **hitam** (#000) untuk kapsul, pratinjau, dan panel.
+- Perbaikan island terpotong saat hover: lebar pratinjau kini eksplisit (584 px) alih-alih `max-content` pada grid, yang terukur terlalu sempit di WebKitGTK. Tooltip bawaan (`title`) yang menutupi island dihapus.
+
+## Acuan Ripple (Dynamic Island) — yang diadopsi
+Ripple (Electron, MIT) dipakai sebagai acuan perilaku dan tampilan; kodenya ditulis ulang untuk Tauri, tidak disalin.
+- Pemetaan mode: Still = kapsul compact · Quick = pratinjau hover · Large = panel 3 tab (klik).
+- **Ukuran panel mengikuti isi tab** (lebar 540 px untuk detail/form/aktivitas, tinggi mengikuti konten, dibatasi setelan dan monitor) lewat `ResizeObserver`.
+- **Geser antar tab** dengan animasi slide + blur-in searah: tombol panah (di luar kolom teks), wheel/trackpad horizontal, atau klik tab.
+- **Animasi pegas ringan** (overshoot kecil) pada lebar/tinggi/radius, skala 1.03 saat hover.
+- **Alert pill 5 detik** di mode compact saat ada notifikasi baru atau tugas baru terlambat (rim biru/merah); rim merah permanen selama ada tugas terlambat.
+- **Mode stealth** (kapsul transparan saat idle) di Pengaturan → Island. Warna island sekarang **hitam** (tema Glass dihapus).
+- Tidak diadopsi: jendela layar penuh dengan click-through (island kita memakai jendela kecil yang di-resize, lebih ringan RAM), Notch mode macOS, widget media/cuaca/AI/clipboard.
+
+Sudah ditulis:
+- **Island expanded 3 tab** (`src/island/center.ts`, vanilla TS, tanpa React): Tugas · Tugas Baru · Aktivitas. Panel dibangun sekali dan dipasang ulang, jadi draf form dan lampiran tetap ada setelah diciutkan.
+- **Tugas:** daftar + area *Sedang Dikerjakan*. Kartu diseret (pointer events, bukan HTML5 DnD) ke area itu → `PATCH tasks/:id/status {to:'in_progress'}`; waktu mulai dicatat server. Tombol "▶ Mulai" sebagai alternatif keyboard. Kartu menampilkan judul, pemberi tugas, PIC, deadline, urgensi, status (teks + ikon + warna), progress.
+- **Detail tugas** + **Selesaikan Tugas**: drag-drop file / pilih file / tempel link (Ctrl+V), daftar lampiran sebelum kirim, dialog konfirmasi, upload berurutan dengan progress dan retry tanpa upload ulang. Status baru berubah (di server) hanya setelah `POST submissions` sukses; kegagalan menampilkan error tanpa mengubah status.
+- **Review (ketua):** filter *Perlu review* / *Pengajuan*; Setujui / Minta revisi (feedback wajib) / Setujui atau Tolak pengajuan anggota.
+- **Tugas Baru:** judul, deskripsi, PIC, deadline, urgensi, folder Drive (pilih / buat baru), lampiran. Ketua → `assigned`; anggota → `pending_approval`.
+- **Aktivitas:** timeline workspace, filter jenis, pagination "Muat lebih banyak", klik baris membuka detail tugas.
+- **Pengaturan tampilan (FR-031..037):** mode Dynamic Island / Floating Bubble (tombol bulat 52 px), selalu di atas, ciut otomatis + jeda, lebar/tinggi expanded, transparansi. Disimpan di `settings.json` lokal (persisten).
+- **Ciut:** tombol collapse, Esc (mundur dulu dari detail/submit), klik di luar (window blur), auto-collapse saat kursor menjauh. Tidak menciut saat drag/upload/simpan/dialog file, dan tidak di layar *Selesaikan Tugas* / *Tugas Baru* (pengguna mungkin sedang mengambil file dari jendela lain).
+- **Rust:** `IslandCfg` + `sanitize()`, `island_focus`, `island_place`, `check_files` (validasi file drop tanpa membuka panel), `island_resize` dijepit ke monitor (maks ~900×720), `pick_file` menurunkan always-on-top island sementara, `upload-progress` kini global.
+- **Kontrak & SQL:** `CONTRACT.md` (bagian "PRD v2.0 additions") dan `docs/backend/prd-v2.sql`.
+
+**Belum / perlu dikerjakan di web app (backend):** enum `pending_approval`, `POST tasks` untuk anggota, `tasks/:id/approval`, `tasks/:id/references`, `GET activities`, `GET/POST drive/folders` (integrasi Google Drive API di server), `GET meta` untuk anggota, field `created_by`/`progress`/`drive_folder`. Sebelum itu ada, tab terkait menampilkan pesan error yang jelas.
+
+**Keterbatasan yang diketahui:**
+- Ukuran *compact* belum bisa diatur (FR-033 hanya sisi expanded).
+- Lampiran pendukung di Tugas Baru diunggah setelah tugas dibuat; bila sebagian gagal, tugas tetap tersimpan dan hanya muncul peringatan (belum ada layar tambah lampiran ulang).
+- Folder Drive hanya ditampilkan namanya (tidak ada tombol buka tautan).
+- Pratinjau lampiran berupa daftar (nama, ukuran), belum thumbnail.
+- Tabel `desktop_preferences` tidak dibuat: preferensi lokal.
+- Island expanded tidak dites di DPI/multi-monitor nyata.
+
+**Verifikasi:** `tsc` strict (stub tipe Tauri/React) lolos untuk island + bubble; island diuji di Chromium dengan Tauri di-mock (tab, drag kartu → PATCH terkirim, submit 2 file, Esc, screenshot). **Rust belum dikompilasi** (sandbox tanpa crate); jalankan `cargo check` dan `npm run typecheck` di mesinmu.
+
+---
+# Riwayat sebelumnya (PRD v1: Adaptive Dynamic Island & Workspace UI/UX)
 
 Basis: arsip "Full UI Design Pass" (sidebar, title bar, panel 1040×720) + implementasi fungsional PRD di bawah.
 
@@ -47,3 +92,10 @@ Basis: arsip "Full UI Design Pass" (sidebar, title bar, panel 1040×720) + imple
 4. Efek "kaca" island adalah tiruan (jendela transparan tidak bisa mem-blur desktop).
 5. `crate-type` library diubah ke `["rlib"]` (hemat disk/waktu; cukup untuk desktop). Kembalikan ke `["staticlib","cdylib","rlib"]` bila nanti menargetkan mobile.
 6. Belum: kartu task interaktif di island, autostart, Google OAuth.
+
+## Perbaikan terpotong & bergerak (island)
+- Easing tanpa overshoot, hover scale dihapus (penyebab island "bergerak" saat diklik).
+- Jendela tidak pernah mengecil sebelum animasi kapsul selesai; hanya satu resize per perubahan (tidak ada terpotong saat transisi).
+- Perubahan tinggi kecil (<30px) saat konten memuat diabaikan; ResizeObserver di-debounce 120ms.
+- Diuji hanya di Chromium (mock); WebKitGTK & Rust belum diuji/dikompilasi.
+- Akar terpotong (screenshot Mint): jendela island `resizable(false)` → GTK mengunci ukuran & mengabaikan `set_size`, jadi kapsul melebar tapi jendela tetap ±175px. Sekarang `resizable(true)` + min/max size di-reset setiap resize.

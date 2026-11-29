@@ -102,7 +102,7 @@ function General({ settings, onSettings }: { settings: Settings; onSettings: (s:
   return (
     <div className="space-y-3"><ErrorBox msg={err} />
       <Field label="Tema" id="th"><select id="th" className="input" value={settings.theme} onChange={(e) => save({ theme: e.target.value as Settings['theme'] })}><option value="system">Ikuti sistem</option><option value="light">Terang</option><option value="dark">Gelap</option></select></Field>
-      <label className="flex items-center gap-2"><input type="checkbox" checked={settings.bubble_visible} onChange={(e) => save({ bubble_visible: e.target.checked })} />Tampilkan floating bubble</label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={settings.bubble_visible} onChange={(e) => save({ bubble_visible: e.target.checked })} />Tampilkan island / bubble di layar</label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={settings.start_expanded} onChange={(e) => save({ start_expanded: e.target.checked })} />Buka panel otomatis setelah login</label>
       <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={settings.notif_show_detail} onChange={(e) => save({ notif_show_detail: e.target.checked })} /><span>Tampilkan judul task di notifikasi desktop<br /><span className="text-xs text-muted">Matikan bila komputer dipakai bersama.</span></span></label>
       <p className="text-xs text-muted">Server: {settings.server_url ?? '—'} · Launch saat startup belum tersedia.</p>
@@ -114,24 +114,39 @@ function IslandPrefs({ settings, onSettings }: { settings: Settings; onSettings:
   const [err, setErr] = useState<string | null>(null);
   const isl = settings.island;
   const saveIsland = (island: Partial<Settings['island']>) => ipc.saveSettings({ island }).then(onSettings).catch((e) => setErr(errMsg(e)));
-  const toggle = (k: 'show_clock' | 'show_task_indicator' | 'show_notification_count' | 'animation_enabled' | 'expand_on_hover' | 'clock_24h', label: string, hint?: string) => (
+  const toggle = (k: 'always_on_top' | 'auto_collapse' | 'stealth' | 'show_clock' | 'show_task_indicator' | 'show_notification_count' | 'animation_enabled' | 'expand_on_hover' | 'clock_24h', label: string, hint?: string) => (
     <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={isl[k]} onChange={(e) => saveIsland({ [k]: e.target.checked })} />
       <span>{label}{hint && <><br /><span className="text-xs text-muted">{hint}</span></>}</span></label>
   );
+  const num = (k: 'auto_collapse_delay' | 'opacity' | 'expanded_width' | 'expanded_height', label: string, min: number, max: number, step: number, fmt: (v: number) => string) => (
+    <Field label={`${label}: ${fmt(isl[k])}`} id={`ip-${k}`}>
+      <input id={`ip-${k}`} type="range" className="w-full" min={min} max={max} step={step} value={isl[k]} onChange={(e) => saveIsland({ [k]: Number(e.target.value) })} />
+    </Field>
+  );
   return (
     <div className="space-y-3"><ErrorBox msg={err} />
+      <Field label="Tampilan" id="idm"><select id="idm" className="input" value={isl.display_mode} onChange={(e) => saveIsland({ display_mode: e.target.value as 'island' | 'bubble' })}>
+        <option value="island">Dynamic Island — kapsul di atas layar</option><option value="bubble">Floating Bubble — tombol bulat</option></select></Field>
+      {toggle('stealth', 'Mode stealth', 'Kapsul transparan saat tidak aktif dan muncul lagi ketika kursor di atasnya.')}
+      {toggle('always_on_top', 'Selalu di atas jendela lain')}
+      {toggle('auto_collapse', 'Ciutkan otomatis', 'Panel kembali ke ukuran ringkas bila kursor menjauh. Tidak berlaku saat mengunggah, mengisi Tugas Baru, atau di layar Selesaikan Tugas.')}
+      {isl.auto_collapse && num('auto_collapse_delay', 'Jeda ciut otomatis', 3, 120, 1, (v) => `${v} dtk`)}
+      {num('expanded_width', 'Lebar panel expanded', 440, 900, 20, (v) => `${v} px`)}
+      {num('expanded_height', 'Tinggi panel expanded', 360, 720, 20, (v) => `${v} px`)}
+      {num('opacity', 'Transparansi island', 0.4, 1, 0.05, (v) => `${Math.round(v * 100)}% opak`)}
+      <hr className="border-line" />
       <Field label="Perilaku island" id="ib"><select id="ib" className="input" value={isl.behavior} onChange={(e) => saveIsland({ behavior: e.target.value as 'auto' | 'compact' })}>
         <option value="auto">Otomatis — melebar saat ada task atau notifikasi</option><option value="compact">Selalu ringkas — hanya jam dan titik indikator</option></select></Field>
       {toggle('show_clock', 'Tampilkan jam')}
       {toggle('clock_24h', 'Format 24 jam')}
       {toggle('show_task_indicator', 'Tampilkan indikator task')}
       {toggle('show_notification_count', 'Tampilkan jumlah notifikasi', 'Mode ringkas selalu memakai titik tanpa angka.')}
-      {toggle('expand_on_hover', 'Perluas saat kursor di atas island', 'Klik kanan pada island untuk menyematkan tampilan lebar.')}
+      {toggle('expand_on_hover', 'Perluas saat kursor di atas island', 'Pratinjau ringkas saat kursor di atas island. Klik island untuk membuka panel tugas.')}
       {toggle('animation_enabled', 'Animasi', 'Mengikuti preferensi “reduce motion” sistem bila aktif.')}
       <hr className="border-line" />
       <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={settings.window.snap_enabled} onChange={(e) => ipc.saveSettings({ window: { snap_enabled: e.target.checked } }).then(onSettings).catch((x) => setErr(errMsg(x)))} />
         <span>Smart Snap panel<br /><span className="text-xs text-muted">Panel menempel ke tepi layar saat dilepas dekat tepi. Posisi dan ukuran panel diingat otomatis.</span></span></label>
-      <p className="text-xs text-muted">Posisi island: seret island ke tempat yang diinginkan, posisinya tersimpan.</p>
+      
     </div>
   );
 }

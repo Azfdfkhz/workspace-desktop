@@ -13,7 +13,6 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-static ISLAND_MOVE_GEN: AtomicU64 = AtomicU64::new(0);
 static PANEL_GEN: AtomicU64 = AtomicU64::new(0);
 /// 0 = none yet, 1 = auth layout, 2 = dock layout (the only one whose geometry is persisted).
 static PANEL_MODE: AtomicU8 = AtomicU8::new(0);
@@ -62,72 +61,33 @@ fn overlap(a: Rect, b: Rect) -> (i32, i32) {
 
 pub fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
     let st = app.state::<AppState>();
-    let (saved, visible) = {
+    let (visible, on_top) = {
         let s = st.settings.lock().unwrap();
-        (s.bubble_pos.clone(), s.bubble_visible)
+        (s.bubble_visible, s.island.always_on_top)
     };
     let win = WebviewWindowBuilder::new(app, "bubble", WebviewUrl::App("bubble.html".into()))
         .title("Workspace")
         .inner_size(ISLAND_W, ISLAND_H)
         .decorations(false)
         .transparent(true)
-        .always_on_top(true)
+        .always_on_top(on_top)
         .skip_taskbar(true)
-        .resizable(false)
+        // Must stay resizable: a non-resizable GTK window pins min=max size hints and ignores later set_size,
+        // which clipped the expanded island. No decorations, so users cannot drag-resize it anyway.
+        .resizable(true)
+        .min_inner_size(40.0, 24.0)
         .shadow(false)
         .focused(false)
         .visible(false)
         .build()?;
 
-    let monitors = app.available_monitors().unwrap_or_default();
-    let on_screen = |p: &Pos| {
-        monitors.iter().any(|m| {
-            let r = mon_rect(m);
-            p.x >= r.x && p.y >= r.y && p.x < r.x + r.w - 20 && p.y < r.y + r.h - 20
-        })
-    };
-    // Default: top-center of the primary monitor, like a hardware Dynamic Island.
-    let pos = match saved {
-        Some(p) if on_screen(&p) => Some(p),
-        _ => app.primary_monitor().ok().flatten().map(|m| {
-            let msc = m.scale_factor();
-            Pos {
-                x: m.position().x + (m.size().width as i32 - (ISLAND_W * msc) as i32) / 2,
-                y: m.position().y + (12.0 * msc) as i32,
-            }
-        }),
-    };
-    if let Some(p) = pos {
-        let _ = win.set_position(PhysicalPosition::new(p.x, p.y));
+    // The island is pinned: always top-center of the primary monitor (like a hardware Dynamic Island).
+    // `island_resize` keeps it centered while it grows or shrinks.
+    if let Some(m) = app.primary_monitor().ok().flatten() {
+        let msc = m.scale_factor();
+        let x = m.position().x + (m.size().width as i32 - (ISLAND_W * msc) as i32) / 2;
+        let _ = win.set_position(PhysicalPosition::new(x, m.position().y));
     }
-
-    let a = app.clone();
-    win.on_window_event(move |ev| {
-        if let WindowEvent::Moved(_) = ev {
-            let generation = ISLAND_MOVE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-            let a2 = a.clone();
-            // Debounce: persist only after the drag settles.
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(600)).await;
-                if ISLAND_MOVE_GEN.load(Ordering::SeqCst) != generation {
-                    return;
-                }
-                let Some(w) = a2.get_webview_window("bubble") else {
-                    return;
-                };
-                let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) else {
-                    return;
-                };
-                // Save the left edge of a base-width island with the same center, so the island
-                // growing/shrinking around its center never drifts the stored location.
-                let base = (ISLAND_W * w.scale_factor().unwrap_or(1.0)) as i32;
-                let x = p.x + (s.width as i32 - base) / 2;
-                let st = a2.state::<AppState>();
-                st.settings.lock().unwrap().bubble_pos = Some(Pos { x, y: p.y });
-                st.save_settings();
-            });
-        }
-    });
     if visible {
         win.show()?;
     }
@@ -135,32 +95,40 @@ pub fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// Called by the island frontend whenever its content width/height changes (logical px).
-/// The window grows around its horizontal center and stays on its monitor.
+/// The island is pinned: the window is always horizontally centered on its monitor, flush with the top edge.
 pub fn island_resize(app: &AppHandle, width: f64, height: f64) {
     let Some(w) = app.get_webview_window("bubble") else {
         return;
     };
-    let mut width = width.clamp(60.0, 760.0);
-    let height = height.clamp(24.0, 240.0);
+    // The expanded task center is up to 900x720 (+ shadow padding); always stay inside the monitor.
+    let mut width = width.clamp(40.0, 940.0);
+    let mut height = height.clamp(24.0, 780.0);
     let sc = w.scale_factor().unwrap_or(1.0);
-    if let Ok(Some(m)) = w.current_monitor() {
-        width = width.min(m.size().width as f64 / sc - 16.0);
-    }
-    let (nw, nh) = ((width * sc).round() as i32, (height * sc).round() as i32);
-    let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) else {
+    let mon = w
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let Some(m) = mon else {
         let _ = w.set_size(LogicalSize::new(width, height));
         return;
     };
-    if s.width as i32 == nw && s.height as i32 == nh {
-        return;
+    width = width.min(m.size().width as f64 / sc - 16.0);
+    height = height.min(m.size().height as f64 / sc - 48.0);
+    let (nw, nh) = ((width * sc).round() as i32, (height * sc).round() as i32);
+    let r = mon_rect(&m);
+    let x = r.x + (r.w - nw) / 2;
+    let y = r.y;
+    if let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) {
+        if s.width as i32 == nw && s.height as i32 == nh && p.x == x && p.y == y {
+            return;
+        }
     }
-    let mut x = p.x + (s.width as i32 - nw) / 2;
-    if let Ok(Some(m)) = w.current_monitor() {
-        let r = mon_rect(&m);
-        x = x.clamp(r.x, (r.x + r.w - nw).max(r.x));
-    }
+    let _ = w.set_resizable(true);
+    let _ = w.set_min_size(Some(PhysicalSize::new(40u32, 24u32)));
+    let _ = w.set_max_size(None::<PhysicalSize<u32>>);
     let _ = w.set_size(PhysicalSize::new(nw as u32, nh as u32));
-    let _ = w.set_position(PhysicalPosition::new(x, p.y));
+    let _ = w.set_position(PhysicalPosition::new(x, y));
 }
 
 pub fn set_bubble_visible(app: &AppHandle, visible: bool) {

@@ -22,7 +22,7 @@ Session = `{ access_token, refresh_token, expires_at /*unix detik*/, user:{id,em
 | GET `meta` | Bearer (leader/mgmt) | – | `{members:[{user_id,display_name,email}],projects:[{id,name}]}` |
 | GET `tasks` | Bearer | `scope=mine\|all` `status=csv` `q` `limit(≤50,def 30)` `offset` | `{items:TaskSummary[],has_more}` |
 | GET `tasks/:id` | Bearer | – | TaskDetail |
-| POST `tasks` | Bearer (leader/mgmt) | `{title,description?,priority,due_at?,project_id?,assignee_ids[],checklist[]}` | `{id}` |
+| POST `tasks` | Bearer (leader/mgmt → `assigned`; **member → `pending_approval`**, PRD v2) | `{title,description?,priority,due_at?,project_id?,assignee_ids[],checklist[],drive_folder_id?}` | `{id,status}` |
 | PATCH `tasks/:id/status` | Bearer | `{to}` | `{ok:true,status}` |
 | PATCH `tasks/:id/checklist/:itemId` | Bearer | `{done:boolean}` | `{ok:true}` |
 | POST `tasks/:id/comments` | Bearer | `{body}` | `{id}` |
@@ -113,3 +113,44 @@ Bubble JS → Rust: click tanpa drag → `bubble_toggle`; gerak >4px saat mouse 
 - Rust tidak menyimpan token ke disk, log, atau webview. Pada exit normal → `auth/logout`. Setelah crash → tidak ada sesi (memori hilang).
 - Notifikasi OS: default hanya "Ada N notifikasi baru" (tanpa judul task) kecuali `notif_show_detail`.
 - RAM: window panel dibuat saat dibuka & di-destroy saat ditutup; polling notifikasi 60 dtk saja saat phase=ready & tidak locked, backoff saat offline.
+
+
+---
+## PRD v2.0 additions (Dynamic Island Task Control Center)
+The island client (`src/island/*`) already calls these. Endpoints marked **NEW** do not exist on the web app yet; the island degrades gracefully (error box / "belum tersedia") until they do. SQL: `docs/backend/prd-v2.sql`.
+
+### Status mapping (single source: `src/island/model.ts`)
+| PRD v2 | Backend value | Label (UI) |
+|---|---|---|
+| `pending_approval` | **`pending_approval` (NEW enum value)** | Menunggu Persetujuan |
+| `assigned` | `not_started` / `todo` | Ditugaskan |
+| `in_progress` | `in_progress` | Sedang Dikerjakan |
+| `submitted` + `in_review` | `in_review` | Menunggu Review |
+| `revision_requested` | `revision` | Perlu Revisi |
+| `completed` / `cancelled` | same | Selesai / Dibatalkan |
+
+Server rules (PRD §10, must be enforced server-side, never only in the UI):
+- Member `POST tasks` → forced `status='pending_approval'`, `assignee_ids` may only be the member unless policy allows otherwise.
+- `pending_approval → assigned` only through `POST tasks/:id/approval` by leader/mgmt.
+- Setting `in_progress` records `started_at`; a submission records `submitted_at`; `completed` only after an approving review.
+- Every transition writes a `task_activities` row (audit trail).
+
+### Additions to existing payloads (all optional, client tolerates absence)
+- `TaskSummary.created_by {user_id,display_name}` ("Pemberi tugas"), `TaskSummary.progress {done,total}`.
+- `TaskDetail.drive_folder {id,name,url|null}`.
+- `GET tasks?status=` accepts `pending_approval`.
+
+### NEW endpoints
+| Method/path | Auth | Request | Response |
+|---|---|---|---|
+| POST `tasks/:id/approval` | leader/mgmt | `{decision:'approved'\|'rejected', note?}` | `{ok:true}`; approved → `assigned` + notify assignee; rejected → `cancelled` + notify proposer |
+| POST `tasks/:id/references` | task participant | `{version_ids[]}` (files uploaded via `uploads/*` with `task_id`) | `{ok:true}` supporting attachments at creation |
+| GET `activities` | Bearer | `type?` `cursor?` `limit(≤50,def 20)` | `{items:[{id,activity_type,actor{user_id,display_name}\|null,task{id,title}\|null,created_at,metadata?}],next_cursor\|null}`; visibility follows workspace access (FR-030) |
+| GET `drive/folders` | Bearer | – | `{items:[{id,name}]}`; 404/409 when Drive is not connected |
+| POST `drive/folders` | Bearer | `{name}` | `{id,name}` (created through Google Drive API **server-side**; no Google credentials in the desktop app) |
+| GET `meta` | **also members (read-only members + projects)** so a member can propose a task for a PIC | | existing shape |
+
+`activity_type` values used by the client: `task_created task_assigned task_started file_uploaded result_submitted revision_requested task_completed task_proposed task_approved task_rejected`.
+
+### Drive uploads
+The desktop client still uploads through `uploads/*` (Supabase storage). Mirroring to the task's Drive folder, storing `drive_file_id` and confirming the upload is the **server's** job; a submission must only succeed after the server confirms the stored file (PRD §8, last paragraph).
