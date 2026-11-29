@@ -63,7 +63,7 @@ function fmtDue(iso: string): string {
 }
 // Green = nothing active, orange = active tasks, red = overdue. Notifications are a separate (blue) badge.
 const dotKind = () => (state.overdueTasks > 0 ? 'bad' : state.activeTasks > 0 ? 'warn' : '');
-const AV_COLORS = ['#6d8cf5', '#59c08a', '#e57f7f', '#a98be8', '#e5a95c'];
+const AV_COLORS = ['#7A9CD4', '#8ECFA8', '#D09080', '#A898D8', '#C8A878'];
 const avColor = (i: string) => AV_COLORS[[...i].reduce((a, c) => a + c.charCodeAt(0), 0) % AV_COLORS.length];
 
 // ---------- compact ----------
