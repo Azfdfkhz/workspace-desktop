@@ -78,7 +78,7 @@ export const ipc = {
   setupCreatePassword: (server_url: string, password: string) => call<{ recovery_code: string }>('setup_create_password', { serverUrl: server_url, server_url, password }),
   unlock: (password: string) => call<{ phase: Phase }>('unlock', { password }),
   recoverReset: (recovery_code: string, new_password: string) => call<{ recovery_code: string }>('recover_reset', { recoveryCode: recovery_code, recovery_code, newPassword: new_password, new_password }),
-  resetLocal: () => call<object>('reset_local'),
+  resetLocal: (credential?: string) => call<object>('reset_local', credential !== undefined ? { credential } : {}),
   lockNow: () => call<object>('lock_now'),
   changePassword: (current: string, new_password: string) => call<object>('change_password', { current, newPassword: new_password, new_password }),
   regenerateRecovery: (password: string) => call<{ recovery_code: string }>('regenerate_recovery', { password }),

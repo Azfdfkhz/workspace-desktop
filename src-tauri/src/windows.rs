@@ -39,7 +39,7 @@ const ISLAND_H: f64 = 66.0;
 const SNAP_THRESHOLD: f64 = 24.0;
 
 #[derive(Clone, Copy)]
-struct Rect {
+pub(crate) struct Rect {
     x: i32,
     y: i32,
     w: i32,
@@ -113,8 +113,8 @@ pub fn island_resize(app: &AppHandle, width: f64, height: f64) -> (f64, f64) {
         return (width, height);
     };
     // The expanded task center is up to 900x720 (+ shadow padding); always stay inside the monitor.
-    let mut width = width.clamp(40.0, 940.0);
-    let mut height = height.clamp(24.0, 780.0);
+    let width = width.clamp(40.0, 940.0);
+    let height = height.clamp(24.0, 780.0);
     let mon = app
         .primary_monitor()
         .ok()
@@ -127,14 +127,9 @@ pub fn island_resize(app: &AppHandle, width: f64, height: f64) -> (f64, f64) {
         }
         return (width, height);
     };
-    let sc = m.scale_factor();
-    width = width.min((m.size().width as f64 / sc - 16.0).max(40.0));
-    height = height.min((m.size().height as f64 / sc - 48.0).max(24.0));
-    let nw = (width * sc).round().max(40.0) as i32;
-    let nh = (height * sc).round().max(24.0) as i32;
+    let sc = m.scale_factor().max(0.5);
     let r = mon_rect(&m);
-    let x = r.x + (r.w - nw) / 2;
-    let y = r.y;
+    let (x, y, nw, nh) = compute_island_geometry(width, height, r, sc);
     let (same_pos, same_size) = match (w.outer_position(), w.outer_size()) {
         (Ok(p), Ok(s)) => (
             p.x == x && p.y == y,
@@ -610,5 +605,142 @@ pub fn fit_auth(app: &AppHandle, height: f64) {
     if AUTH_PENDING_SHOW.swap(false, Ordering::SeqCst) {
         let _ = panel.show();
         let _ = panel.set_focus();
+    }
+}
+
+pub(crate) fn compute_island_geometry(
+    width: f64,
+    height: f64,
+    r: Rect,
+    sc: f64,
+) -> (i32, i32, i32, i32) {
+    let sc = sc.max(0.5);
+    let cw = width
+        .clamp(40.0, 940.0)
+        .min((r.w as f64 / sc - 16.0).max(40.0));
+    let ch = height
+        .clamp(24.0, 780.0)
+        .min((r.h as f64 / sc - 48.0).max(24.0));
+    let nw = (cw * sc).round().max(40.0) as i32;
+    let nh = (ch * sc).round().max(24.0) as i32;
+    let x = r.x + (r.w - nw) / 2;
+    let y = r.y;
+    (x, y, nw, nh)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compute_island_geometry, Rect};
+
+    #[test]
+    fn island_geometry_single_monitor_and_dpi_scales() {
+        // 1366x768 @ 100%
+        let (x, y, nw, nh) = compute_island_geometry(
+            200.0,
+            66.0,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 1366,
+                h: 768,
+            },
+            1.0,
+        );
+        assert_eq!((nw, nh), (200, 66));
+        assert_eq!((x, y), ((1366 - 200) / 2, 0));
+
+        // 1920x1080 @ 125%
+        let (x, y, nw, nh) = compute_island_geometry(
+            600.0,
+            500.0,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            },
+            1.25,
+        );
+        assert_eq!((nw, nh), (750, 625));
+        assert_eq!((x, y), ((1920 - 750) / 2, 0));
+
+        // 3840x2160 @ 150% & 200%
+        let (x150, _, nw150, nh150) = compute_island_geometry(
+            600.0,
+            500.0,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 3840,
+                h: 2160,
+            },
+            1.5,
+        );
+        assert_eq!((nw150, nh150), (900, 750));
+        assert_eq!(x150, (3840 - 900) / 2);
+
+        let (x200, _, nw200, nh200) = compute_island_geometry(
+            600.0,
+            500.0,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 3840,
+                h: 2160,
+            },
+            2.0,
+        );
+        assert_eq!((nw200, nh200), (1200, 1000));
+        assert_eq!(x200, (3840 - 1200) / 2);
+    }
+
+    #[test]
+    fn island_geometry_multi_monitor_and_clamping() {
+        // Left monitor (negative X)
+        let (x, y, nw, _) = compute_island_geometry(
+            200.0,
+            66.0,
+            Rect {
+                x: -1920,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            },
+            1.0,
+        );
+        assert_eq!(x, -1920 + (1920 - nw) / 2);
+        assert_eq!(y, 0);
+
+        // Top monitor (negative Y)
+        let (x, y, nw, _) = compute_island_geometry(
+            200.0,
+            66.0,
+            Rect {
+                x: 0,
+                y: -1080,
+                w: 1920,
+                h: 1080,
+            },
+            1.0,
+        );
+        assert_eq!(x, (1920 - nw) / 2);
+        assert_eq!(y, -1080);
+
+        // Oversized request on small 1024x600 @ 100% must stay inside monitor bounds
+        let (x, y, nw, nh) = compute_island_geometry(
+            940.0,
+            780.0,
+            Rect {
+                x: 1920,
+                y: 0,
+                w: 1024,
+                h: 600,
+            },
+            1.0,
+        );
+        assert!(nw <= 1024 - 16);
+        assert!(nh <= 600 - 48);
+        assert!(x >= 1920);
+        assert_eq!(y, 0);
     }
 }

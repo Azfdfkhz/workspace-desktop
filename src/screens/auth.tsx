@@ -100,6 +100,7 @@ export function Lock({ lockoutSeconds, onUnlocked }: { lockoutSeconds: number; o
   const [rc, setRc] = useState(''); const [np, setNp] = useState(''); const [np2, setNp2] = useState('');
   const [newCode, setNewCode] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [resetCred, setResetCred] = useState('');
   const { busy, run } = useBusy();
 
   useEffect(() => { setLeft(lockoutSeconds); }, [lockoutSeconds]);
@@ -143,9 +144,12 @@ export function Lock({ lockoutSeconds, onUnlocked }: { lockoutSeconds: number; o
           <ErrorBox msg={err} />
           <button className="btn btn-primary w-full" disabled={busy}>Atur ulang PIN</button>
           <button type="button" className="w-full text-xs text-muted underline" onClick={() => { setMode('pw'); setErr(null); }}>Kembali</button>
-          {!confirmReset ? <button type="button" className="w-full text-xs text-bad underline" onClick={() => setConfirmReset(true)}>Recovery Code hilang? Reset aplikasi lokal</button>
-            : <Confirm text="Ini menghapus PIN, recovery code, dan pengaturan lokal. Data di server tidak terhapus; Anda tetap perlu login Workspace." yesLabel="Reset lokal"
-                onNo={() => setConfirmReset(false)} onYes={() => { ipc.resetLocal().then(onUnlocked).catch((x) => setErr(errMsg(x))); }} />}
+          {!confirmReset ? <button type="button" className="w-full text-xs text-bad underline" onClick={() => setConfirmReset(true)}>Reset aplikasi lokal</button>
+            : <div className="space-y-2">
+                <Field label="Masukkan PIN atau Recovery Code" id="rcred"><input id="rcred" type="password" className="input font-mono" value={resetCred} onChange={(e) => setResetCred(e.target.value)} /></Field>
+                <Confirm text="Ini menghapus PIN, recovery code, dan pengaturan lokal. Data di server tidak terhapus; Anda tetap perlu login Workspace." yesLabel="Reset lokal"
+                  onNo={() => { setConfirmReset(false); setResetCred(''); }} onYes={() => { run(async () => { try { await ipc.resetLocal(resetCred.trim() || undefined); setResetCred(''); onUnlocked(); } catch (x) { setErr(errMsg(x)); } }); }} />
+              </div>}
         </form>
       )}
     </Shell>

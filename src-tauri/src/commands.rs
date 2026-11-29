@@ -101,8 +101,29 @@ pub async fn recover_reset(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn reset_local(app: AppHandle) -> CmdResult<Value> {
+pub async fn reset_local(app: AppHandle, credential: Option<String>) -> CmdResult<Value> {
     let st = app.state::<AppState>();
+    let setup_done = st.security.lock().unwrap().setup_done;
+    if setup_done && !st.app_unlocked.load(Ordering::SeqCst) {
+        let cred = credential
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                CmdError::new(
+                    "app_locked",
+                    "Aplikasi terkunci — masukkan PIN atau Recovery Code untuk reset lokal",
+                )
+            })?;
+        // Recovery codes contain '-' or exceed PIN length (8); route accordingly so valid recovery doesn't trip PIN lockout.
+        let looks_like_recovery = cred.contains('-') || cred.len() > 8;
+        if looks_like_recovery {
+            if security::check_recovery(&st, cred.clone()).await.is_err() {
+                security::check_password(&st, cred).await?;
+            }
+        } else if security::check_password(&st, cred.clone()).await.is_err() {
+            security::check_recovery(&st, cred).await?;
+        }
+    }
     api::logout(&app).await;
     let _ = std::fs::remove_file(st.dir.join("security.json"));
     let _ = std::fs::remove_file(st.dir.join("settings.json"));
@@ -353,6 +374,98 @@ pub fn clear_pending_drop(app: AppHandle) -> Value {
     json!({})
 }
 
+const ALLOWED_STORAGE_SUFFIXES: &[&str] = &[
+    ".amazonaws.com",
+    ".r2.cloudflarestorage.com",
+    ".storage.googleapis.com",
+    ".supabase.co",
+    ".supabase.in",
+    ".blob.core.windows.net",
+    ".digitaloceanspaces.com",
+    ".backblazeb2.com",
+];
+
+fn is_disallowed_ip(host: &str) -> bool {
+    let trimmed = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_multicast()
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_multicast()
+                    || ((v6.segments()[0] & 0xfe00) == 0xfc00)
+                    || ((v6.segments()[0] & 0xffc0) == 0xfe80)
+            }
+        };
+    }
+    false
+}
+
+pub(crate) fn validate_upload_url(raw: &str, server_url: Option<&str>) -> CmdResult<url::Url> {
+    let u = url::Url::parse(raw.trim())
+        .map_err(|_| CmdError::new("server", "upload_url tidak valid"))?;
+    if !u.username().is_empty() || u.password().is_some() {
+        return Err(CmdError::new(
+            "server",
+            "upload_url tidak boleh mengandung kredensial",
+        ));
+    }
+    let host = u
+        .host_str()
+        .map(|h| h.to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| CmdError::new("server", "upload_url tidak memiliki host"))?;
+
+    let server_parsed = server_url.and_then(|s| url::Url::parse(s.trim()).ok());
+    let server_host = server_parsed
+        .as_ref()
+        .and_then(|su| su.host_str().map(|h| h.to_ascii_lowercase()));
+    let server_is_local = matches!(
+        server_host.as_deref(),
+        Some("localhost") | Some("127.0.0.1")
+    );
+    let upload_is_local = host == "localhost" || host == "127.0.0.1";
+
+    match u.scheme() {
+        "https" => {}
+        "http" if server_is_local && upload_is_local => {}
+        _ => {
+            return Err(CmdError::new(
+                "server",
+                "upload_url ditolak: wajib menggunakan HTTPS",
+            ))
+        }
+    }
+
+    if !(server_is_local && upload_is_local) && is_disallowed_ip(&host) {
+        return Err(CmdError::new(
+            "server",
+            "upload_url ditolak: host IP privat/lokal tidak diizinkan",
+        ));
+    }
+
+    let same_as_server = server_host
+        .as_deref()
+        .is_some_and(|sh| host == sh || host.ends_with(&format!(".{sh}")));
+    let known_storage = ALLOWED_STORAGE_SUFFIXES
+        .iter()
+        .any(|suf| host.ends_with(suf));
+    if !same_as_server && !known_storage {
+        return Err(CmdError::new(
+            "server",
+            "upload_url ditolak: host storage tidak diizinkan",
+        ));
+    }
+    Ok(u)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn upload_file(app: AppHandle, task_id: String, path: String) -> CmdResult<Value> {
     let st = app.state::<AppState>();
@@ -364,13 +477,31 @@ pub async fn upload_file(app: AppHandle, task_id: String, path: String) -> CmdRe
     if !EXTS.contains(&ext_of(&name).as_str()) {
         return Err(CmdError::new("validation", "Tipe file tidak diizinkan"));
     }
-    let size = tokio::fs::metadata(&path)
+    // QA-003: Reject symlinks before opening, then open once and read metadata from the same handle.
+    let link_meta = tokio::fs::symlink_metadata(&path)
         .await
-        .map_err(|_| CmdError::new("validation", "File tidak dapat dibaca"))?
-        .len();
+        .map_err(|_| CmdError::new("validation", "File tidak dapat dibaca"))?;
+    if link_meta.file_type().is_symlink() || !link_meta.is_file() {
+        return Err(CmdError::new(
+            "validation",
+            "Symlink atau non-file tidak diizinkan",
+        ));
+    }
+    let file = tokio::fs::File::open(&path)
+        .await
+        .map_err(|_| CmdError::new("validation", "File tidak dapat dibuka"))?;
+    let meta = file
+        .metadata()
+        .await
+        .map_err(|_| CmdError::new("validation", "Metadata file tidak dapat dibaca"))?;
+    if !meta.is_file() {
+        return Err(CmdError::new("validation", "Target bukan file reguler"));
+    }
+    let size = meta.len();
     if size > MAX_UPLOAD {
         return Err(CmdError::new("validation", "File melebihi 10 MB"));
     }
+
     let slot = api::authed(
         &app,
         "POST",
@@ -378,10 +509,11 @@ pub async fn upload_file(app: AppHandle, task_id: String, path: String) -> CmdRe
         Some(&json!({ "task_id": task_id, "file_name": name, "file_size": size })),
     )
     .await?;
-    let upload_url = slot["upload_url"]
+    let upload_url_raw = slot["upload_url"]
         .as_str()
-        .ok_or_else(|| CmdError::new("server", "upload_url tidak ada"))?
-        .to_string();
+        .ok_or_else(|| CmdError::new("server", "upload_url tidak ada"))?;
+    let server_url = st.settings.lock().unwrap().server_url.clone();
+    let upload_url = validate_upload_url(upload_url_raw, server_url.as_deref())?;
     let spath = slot["path"]
         .as_str()
         .ok_or_else(|| CmdError::new("server", "path tidak ada"))?
@@ -391,33 +523,55 @@ pub async fn upload_file(app: AppHandle, task_id: String, path: String) -> CmdRe
         .unwrap_or("application/octet-stream")
         .to_string();
 
-    let file = tokio::fs::File::open(&path)
-        .await
-        .map_err(|_| CmdError::new("validation", "File tidak dapat dibuka"))?;
     let (a2, p2) = (app.clone(), path.clone());
-    // 64KB chunks: constant memory regardless of file size, progress event per chunk.
+    // 64KB chunks: constant memory, strictly bounded to the validated `size` (and MAX_UPLOAD).
     let body_stream = stream::unfold((file, 0u64), move |(mut f, sent)| {
         let (a, p) = (a2.clone(), p2.clone());
         async move {
             let mut buf = vec![0u8; 64 * 1024];
             match f.read(&mut buf).await {
-                Ok(0) => None,
+                Ok(0) => {
+                    if sent != size {
+                        Some((
+                            Err(std::io::Error::new(
+                                std::io::ErrorKind::UnexpectedEof,
+                                "File berubah ukuran saat upload",
+                            )),
+                            (f, sent),
+                        ))
+                    } else {
+                        None
+                    }
+                }
                 Ok(n) => {
+                    let next_sent = sent.saturating_add(n as u64);
+                    if next_sent > size || next_sent > MAX_UPLOAD {
+                        return Some((
+                            Err(std::io::Error::new(
+                                std::io::ErrorKind::InvalidData,
+                                "File melebihi batas ukuran saat upload",
+                            )),
+                            (f, sent),
+                        ));
+                    }
                     buf.truncate(n);
-                    let sent = sent + n as u64;
                     let _ = a.emit(
                         "upload-progress",
-                        json!({ "path": p, "sent": sent, "total": size }),
+                        json!({ "path": p, "sent": next_sent, "total": size }),
                     );
-                    Some((Ok::<Vec<u8>, std::io::Error>(buf), (f, sent)))
+                    Some((Ok::<Vec<u8>, std::io::Error>(buf), (f, next_sent)))
                 }
                 Err(e) => Some((Err(e), (f, sent))),
             }
         }
     });
-    let resp = st
-        .http
-        .put(&upload_url)
+    // QA-002: Disable redirects on direct storage PUT so upload_url cannot redirect to an untrusted host.
+    let upload_client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| CmdError::new("internal", "Gagal membuat HTTP client upload"))?;
+    let resp = upload_client
+        .put(upload_url)
         .header(reqwest::header::CONTENT_TYPE, mime)
         .header(reqwest::header::CONTENT_LENGTH, size)
         .timeout(std::time::Duration::from_secs(900))
@@ -724,4 +878,33 @@ pub async fn quit(app: &AppHandle) {
 pub async fn quit_app(app: AppHandle) -> CmdResult<Value> {
     quit(&app).await;
     Ok(json!({}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_upload_url;
+
+    #[test]
+    fn upload_url_rejects_http_foreign_and_malformed() {
+        let srv = Some("https://app.workspace.test");
+        assert!(validate_upload_url("not a url", srv).is_err());
+        assert!(validate_upload_url("http://bucket.s3.amazonaws.com/k", srv).is_err());
+        assert!(validate_upload_url("https://evil.example.com/upload", srv).is_err());
+        assert!(validate_upload_url("https://169.254.169.254/latest/meta-data", srv).is_err());
+        assert!(validate_upload_url("https://user:pass@bucket.s3.amazonaws.com/k", srv).is_err());
+    }
+
+    #[test]
+    fn upload_url_accepts_https_known_storage_and_same_host() {
+        let srv = Some("https://app.workspace.test");
+        assert!(validate_upload_url("https://my-bucket.s3.amazonaws.com/file.pdf", srv).is_ok());
+        assert!(validate_upload_url("https://proj.supabase.co/storage/v1/upload", srv).is_ok());
+        assert!(validate_upload_url("https://cdn.app.workspace.test/up/1", srv).is_ok());
+        assert!(validate_upload_url(
+            "http://localhost:8787/upload",
+            Some("http://localhost:3000")
+        )
+        .is_ok());
+        assert!(validate_upload_url("http://localhost:8787/upload", srv).is_err());
+    }
 }
