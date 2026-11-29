@@ -7,7 +7,7 @@ export default {
     primary: 'rgb(var(--c-primary) / <alpha-value>)', 'primary-light': 'rgb(var(--c-primary-light) / <alpha-value>)',
     canvas: 'rgb(var(--c-canvas) / <alpha-value>)', surface: 'rgb(var(--c-surface) / <alpha-value>)',
     ink: 'rgb(var(--c-ink) / <alpha-value>)', muted: 'rgb(var(--c-muted) / <alpha-value>)', line: 'rgb(var(--c-line) / <alpha-value>)',
-    ok: '#4f8a70', warn: '#b98545', bad: '#bd665c' },
+    ok: '#52876A', warn: '#A07840', bad: '#B05A54' },
     fontFamily: { sans: ['system-ui', '"Segoe UI"', 'Ubuntu', 'Cantarell', 'sans-serif'] } } },
   plugins: [],
 } satisfies Config;
