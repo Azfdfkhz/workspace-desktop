@@ -1,5 +1,14 @@
 # STATUS — Workspace Desktop
 
+## Perbaikan glitch "loncat saat klik" (terbaru)
+Penyebab yang ditemukan di kode:
+- Setiap klik me-render ulang layar island dan `.cx-pane` memutar ulang animasi fade/slide (+ blur) → berkedip.
+- `ResizeObserver` bereaksi juga pada perubahan *lebar* akibat resize/transisi island sendiri → mengukur ulang di tengah animasi.
+- `center.size()` dan `measure()` mengubah lebar/tinggi elemen island sementara (transition none) lalu mengembalikannya ke nilai di tengah transisi → transisi terputus/lompat.
+- `.btn:hover` dan kartu tugas memakai `translateY(-1px)` → di tepi bawah tombol/kartu, hover hilang-muncul (berkedip) dan klik terasa meloncat.
+Perubahan: animasi layar hanya saat layar benar-benar berganti (dilepas saat `animationend`), blur dihapus; observer hanya bereaksi pada perubahan tinggi nyata (≥8 px) dengan jeda 160 ms; pengukuran memakai lebar target pada pane saja tanpa menyentuh elemen island; hysteresis tinggi 10→12 px; transform hover dihapus (diganti border/bayangan).
+Belum diuji di Tauri/WebKitGTK sungguhan (hanya typecheck). Mohon dicoba dan laporkan bila masih ada lompatan.
+
 ## PRD v2.0 — Dynamic Island Task Control Center (update terbaru)
 **Arah:** klik island hanya memperbesar panel (FR-003); aplikasi utama (panel 1040×720 lama) hanya dibuka lewat tombol **Buka Aplikasi** (FR-004).
 

@@ -145,14 +145,29 @@ export function createCenter(host: CenterHost): Center {
   // (b) watch the natural content height, which drives the panel height.
   let slideDir = 0;
   let sizeTimer = 0;
-  const ro = new ResizeObserver(() => {
+  let roH = 0; let lastScreen = '';
+  // Only react to REAL height changes of the content. Width-only changes come from our own panel resize/transition
+  // and used to re-trigger measuring in the middle of the animation (the "jump on click" glitch).
+  const ro = new ResizeObserver((entries) => {
+    const hgt = Math.round(entries[0]?.contentRect.height ?? 0);
+    if (Math.abs(hgt - roH) < 8) return;
+    roH = hgt;
     window.clearTimeout(sizeTimer);
-    sizeTimer = window.setTimeout(() => host.resize(), 120);
+    sizeTimer = window.setTimeout(() => host.resize(), 160);
   });
   function mount(el: HTMLElement) {
-    if (slideDir !== 0) { el.classList.remove('in-l', 'in-r'); void el.offsetWidth; el.classList.add(slideDir > 0 ? 'in-r' : 'in-l'); slideDir = 0; }
+    // Animate only when the SCREEN changes (tab / list / detail / submit), never when the same screen is re-rendered.
+    const screen = `${tab}:${(view as { kind: string }).kind}:${(view as { id?: string }).id ?? ''}`;
+    if (screen !== lastScreen) {
+      lastScreen = screen;
+      el.classList.remove('enter', 'in-l', 'in-r');
+      el.classList.add(slideDir > 0 ? 'in-r' : slideDir < 0 ? 'in-l' : 'enter');
+      el.addEventListener('animationend', () => el.classList.remove('enter', 'in-l', 'in-r'), { once: true });
+    } else el.classList.remove('enter', 'in-l', 'in-r');
+    slideDir = 0;
     body.replaceChildren(el);
     ro.disconnect();
+    roH = Math.round(el.offsetHeight);
     ro.observe(el);
     host.resize();
   }
@@ -929,23 +944,16 @@ export function createCenter(host: CenterHost): Center {
     root,
     size(maxW, maxH) {
       const w = tab === 'tasks' && view.kind === 'list' ? maxW : Math.min(maxW, 540);
-      const hostEl = root.parentElement;
-      let t = '', w0 = '', h0 = '';
-      if (hostEl) {
-        const cs = getComputedStyle(hostEl);
-        t = hostEl.style.transition; w0 = cs.width; h0 = cs.height;
-        hostEl.style.transition = 'none';
-        hostEl.style.width = `${w}px`;
-        hostEl.style.height = 'auto';
-        void hostEl.offsetWidth;
-      }
+      // Measure the pane at the TARGET width by pinning only the pane's own width. The host (#bubble) is never touched,
+      // so a running width/height transition is not cancelled or restarted (that caused the visible jump).
       const pane = body.firstElementChild as HTMLElement | null;
-      const natural = (pane?.offsetHeight ?? 320) + head.offsetHeight + 3;
-      if (hostEl) {
-        hostEl.style.width = w0;
-        hostEl.style.height = h0;
-        void hostEl.offsetWidth;
-        hostEl.style.transition = t;
+      let natural = 320 + head.offsetHeight + 3;
+      if (pane) {
+        const chrome = Math.max(0, (root.parentElement?.offsetWidth ?? w) - body.clientWidth); // borders / scrollbar
+        const prev = pane.style.width;
+        pane.style.width = `${Math.max(200, w - chrome)}px`;
+        natural = pane.offsetHeight + head.offsetHeight + 3;
+        pane.style.width = prev;
       }
       return { w, h: Math.round(Math.min(maxH, Math.max(250, natural))) };
     },

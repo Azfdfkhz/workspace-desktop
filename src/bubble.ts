@@ -197,8 +197,7 @@ const PEEK_W = 584 + 22 + 20 + 3;
 const isOpen = () => !isBubble() && (dragging || (state.island.expand_on_hover && hover) || pinned || focused);
 
 function measure(fixedW?: number): { w: number; h: number } {
-  const cs = getComputedStyle(el);
-  const cw = cs.width; const ch = cs.height;
+  const cw = el.style.width; const ch = el.style.height; // restore the declared target, not a mid-transition computed value
   const t = el.style.transition;
   el.style.transition = 'none'; el.style.width = fixedW ? `${fixedW}px` : 'max-content'; el.style.height = 'auto';
   const r = el.getBoundingClientRect();
@@ -214,7 +213,7 @@ function centerBox(): { w: number; h: number } {
   // Width/height follow the open screen (per-tab sizes), capped by the user's size settings and the monitor.
   const t = center.size(Math.min(c.expanded_width, maxW), Math.min(c.expanded_height, maxH));
   // Hysteresis: ignore tiny subpixel/jitter height changes while content loads, so the capsule doesn't twitch.
-  if (lastMode === 'center' && t.w === curW && Math.abs(t.h - curH) < 10) return { w: curW, h: curH };
+  if (lastMode === 'center' && t.w === curW && Math.abs(t.h - curH) < 12) return { w: curW, h: curH };
   return t;
 }
 

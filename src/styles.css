@@ -54,8 +54,8 @@ button, a, input, select, textarea { outline-offset: 3px; }
 @layer components {
   .card { @apply rounded-2xl border border-line bg-surface p-4; box-shadow: 0 2px 8px rgba(44,53,40,.03); }
   .btn { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3.5 text-sm font-semibold text-ink transition; box-shadow: 0 1px 2px rgba(44,53,40,.04); }
-  .btn:hover { background: rgb(var(--c-primary-light)); border-color: rgb(var(--c-primary) / .30); transform: translateY(-1px); }
-  .btn:active { transform: translateY(0); }
+  .btn:hover { background: rgb(var(--c-primary-light)); border-color: rgb(var(--c-primary) / .30); }
+  .btn:active { filter: brightness(.97); }
   .btn-primary { @apply border-primary bg-primary text-white; box-shadow: 0 5px 14px rgb(var(--c-primary) / .22); color: rgb(44 53 40); }
   .btn-primary:hover { @apply bg-primary; filter: brightness(.96) saturate(1.08); }
   .btn-danger { @apply border-bad/30 text-bad; }
@@ -123,8 +123,8 @@ button, a, input, select, textarea { outline-offset: 3px; }
 .main-content .scroll { padding: 22px 25px; }
 .main-content .scroll > .text-base { font-size: 20px; font-weight: 750; letter-spacing: -.04em; }
 .main-content .card { border-radius: 16px; }
-.main-content button.card { transition: border-color .16s ease, transform .16s ease, box-shadow .16s ease; }
-.main-content button.card:hover { transform: translateY(-1px); border-color: rgb(var(--c-primary) / .45); box-shadow: var(--shadow-soft); }
+.main-content button.card { transition: border-color .16s ease, box-shadow .16s ease; }
+.main-content button.card:hover { border-color: rgb(var(--c-primary) / .45); box-shadow: var(--shadow-soft); }
 .main-content .grid.grid-cols-3 > .card { padding: 15px 12px; text-align: left; }
 .main-content .grid.grid-cols-3 > .card > div:first-child { font-size: 23px; font-weight: 800; letter-spacing: -.04em; }
 .main-content section h2 { font-size: 13px; font-weight: 750; letter-spacing: -.015em; }

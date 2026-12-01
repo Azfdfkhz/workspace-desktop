@@ -296,10 +296,13 @@
 #bubble.noanim .cx *, #bubble.noanim .cx *::before { transition: none !important; animation: none !important; }
 
 /* Screen transitions: direction-aware slide + gentle blur between tabs */
-.cx-pane { animation: cx-fade 220ms cubic-bezier(.2,.8,.2,1) both; }
-.cx-pane.in-r { animation: cx-in-r 280ms cubic-bezier(.2,.8,.2,1) both; }
-.cx-pane.in-l { animation: cx-in-l 280ms cubic-bezier(.2,.8,.2,1) both; }
-@keyframes cx-fade  { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-@keyframes cx-in-r  { from { opacity: 0; transform: translateX(40px); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
-@keyframes cx-in-l  { from { opacity: 0; transform: translateX(-40px); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+/* Animations run ONLY when the screen changes (class added by mount() and removed on animationend);
+   re-rendering the same screen (every click / data refresh) must not replay them. */
+.cx-pane { animation: none; }
+.cx-pane.enter { animation: cx-fade 150ms ease-out both; }
+.cx-pane.in-r { animation: cx-in-r 220ms cubic-bezier(.2,.8,.2,1) both; }
+.cx-pane.in-l { animation: cx-in-l 220ms cubic-bezier(.2,.8,.2,1) both; }
+@keyframes cx-fade  { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cx-in-r  { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes cx-in-l  { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
 .cx-body { overflow-x: hidden; }

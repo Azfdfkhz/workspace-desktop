@@ -1,0 +1,61 @@
+/* Design tokens — "Redesign v2: Dynamic Island & Floating Bubble" (Specs & Tokens sheet).
+   Hex values are copied 1:1 from the sheet. Dark values are derived for the dark theme of the expanded island. */
+
+@font-face { font-family: 'Inter'; font-weight: 400; font-style: normal; font-display: swap; src: url('/fonts/Inter-Regular.woff') format('woff'); }
+@font-face { font-family: 'Inter'; font-weight: 500; font-style: normal; font-display: swap; src: url('/fonts/Inter-Medium.woff') format('woff'); }
+@font-face { font-family: 'Inter'; font-weight: 600; font-style: normal; font-display: swap; src: url('/fonts/Inter-SemiBold.woff') format('woff'); }
+@font-face { font-family: 'Inter'; font-weight: 700; font-style: normal; font-display: swap; src: url('/fonts/Inter-Bold.woff') format('woff'); }
+
+:root {
+  color-scheme: light;
+  font-family: Inter, ui-sans-serif, system-ui, "Segoe UI", Ubuntu, Cantarell, sans-serif;
+
+  --brand-100: #E3F3E9;
+  --brand-500: #4FAE7B;
+  --brand-600: #2F8F5B;
+  --brand-900: #1F4D36;
+  --ink: #1B2420;            /* ink/primary */
+  --ink-2: #5C6B62;          /* ink/secondary */
+  --ink-inv: #FFFFFF;        /* ink/inverse */
+  --island: #121815;         /* island/dark */
+  --canvas: #F4F7F3;
+  --surface: #FFFFFF;
+  --info: #3B82F6;           --info-bg: #E4EEFE;
+  --warn: #F59E0B;           --warn-bg: #FFF0D2;
+  --danger: #E5484D;         --danger-bg: #FDE3E3;
+
+  /* derived (not in the sheet) */
+  --line: rgba(27, 36, 32, .09);
+  --track: #E6ECE7;
+  --chip: rgba(27, 36, 32, .07);          /* neutral gray chip / close button */
+  --surface-open: rgba(248, 250, 248, .97); /* expanded island card */
+  --on-brand: #FFFFFF;
+  --accent: var(--brand-600);             /* text/icon accent on surface */
+  --accent-bg: var(--brand-100);
+  --tint: 47 143 91;                      /* rgb of the accent, used as rgb(var(--tint) / a) */
+  --shadow: 0 10px 28px rgba(0, 0, 0, .13);          /* spec: 0 / 10 / 28 @ 13% */
+  --shadow-sm: 0 4px 14px rgba(0, 0, 0, .10);
+  --glow: 0 0 0 3px rgba(79, 174, 123, .22), 0 6px 20px rgba(47, 143, 91, .28);
+  --ease: cubic-bezier(.22, .61, .36, 1);  /* ease-out */
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #EEF4F0;
+  --ink-2: #9CAEA3;
+  --surface: #1A221E;
+  --brand-100: #1E3A2B;
+  --info-bg: #1C2B46;
+  --warn-bg: #3B2E12;
+  --danger-bg: #43201F;
+  --line: rgba(255, 255, 255, .10);
+  --track: rgba(255, 255, 255, .14);
+  --chip: rgba(255, 255, 255, .09);
+  --surface-open: rgba(18, 24, 21, .98);   /* = island/dark */
+  --on-brand: #0E1411;
+  --accent: var(--brand-500);
+  --accent-bg: #1D3A2B;
+  --tint: 79 174 123;
+  --shadow: 0 10px 28px rgba(0, 0, 0, .38);
+  --shadow-sm: 0 4px 14px rgba(0, 0, 0, .34);
+}
