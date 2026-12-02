@@ -20,7 +20,12 @@ export type CenterHost = {
   unread(): number;
   /** Content height changed: ask the island to resize the window (rAF-debounced by the center). */
   resize(): void;
+  /** Upload tracker changed (drives the island's upload / error pills while the center is collapsed). */
+  upload(s: UploadSummary): void;
+  /** Something the user sent finished (submission or Drive file): the island shows a short confirmation pill. */
+  sent(info: { title: string; caption: string; taskId?: string }): void;
 };
+export type UploadSummary = { running: boolean; label: string; pct: number; failed: boolean; failText: string };
 export type Center = {
   root: HTMLElement;
   show(): void;
@@ -39,12 +44,29 @@ export type Center = {
   size(maxW: number, maxH: number): { w: number; h: number };
   /** True while a drag, upload, save or native dialog is in progress (auto-collapse / blur must wait). */
   busy(): boolean;
+  /** Files / link dropped on the island: open "Kirim ke" (task or Drive folder). */
+  startSend(files: { path: string; name: string; size: number }[], link: string | null): void;
+  /** Open a task's detail screen (from the hover preview or a status pill). */
+  openTask(id: string): void;
+  /** Retry the failed upload(s). */
+  retryFailed(): void;
+  /** Drop finished / failed upload cards (island pill dismissed). */
+  clearUploads(): void;
 };
 
 type Tab = 'tasks' | 'new' | 'activity';
 type Filter = 'mine' | 'review' | 'proposals';
-type View = { kind: 'list' } | { kind: 'detail'; id: string } | { kind: 'submit' };
+type View = { kind: 'list' } | { kind: 'detail'; id: string } | { kind: 'submit' } | { kind: 'send' };
 type Att = { path: string; name: string; size: number; version_id?: string };
+type SendS = {
+  files: Att[]; link: string; dest: 'task' | 'drive'; taskId: string; folderId: string; newFolder: boolean;
+  tasks: TaskSummary[] | null; tasksErr: string | null; detail: TaskDetail | null; err: string | null;
+};
+type Upl = {
+  id: number; kind: 'task' | 'drive'; label: string; dest: string; taskId?: string; paths: string[]; sizes: Record<string, number>;
+  pct: number; state: 'running' | 'done' | 'fail'; err: string; cancelled: boolean; versions: Record<string, string>; run: () => void;
+  okTitle: string; okCaption: string;
+};
 type Sub = { task: TaskDetail; files: Att[]; link: string; message: string; confirm: boolean; busy: boolean; err: string | null };
 
 const MAX_ATT = 10;
@@ -250,6 +272,7 @@ export function createCenter(host: CenterHost): Center {
   function renderTasks(): void {
     if (view.kind === 'detail') return renderDetail();
     if (view.kind === 'submit') return renderSubmit();
+    if (view.kind === 'send') return renderSend();
     keepScroll(() => {
       zoneEl = null;
       const wrap = h('div', 'cx-pane');
@@ -931,10 +954,247 @@ export function createCenter(host: CenterHost): Center {
     return r;
   }
 
+
+  // ------------------------------------------------------------------ Kirim ke (drop on the island)
+  let send: SendS | null = null;
+  const uploads: Upl[] = [];
+  let uplSeq = 0;
+  let foldersLoaded = false;
+
+  const fileKind = (n: string) => (n.split('.').pop() ?? '').toUpperCase();
+  const uplSummary = (): UploadSummary => {
+    const run = uploads.find((u) => u.state === 'running');
+    const bad = uploads.find((u) => u.state === 'fail');
+    return { running: !!run, label: run ? run.label : '', pct: run ? run.pct : 0, failed: !!bad && !run, failText: bad?.err ?? '' };
+  };
+  const pushUpl = () => { host.upload(uplSummary()); if (tab === 'tasks' && view.kind === 'send') renderSend(); };
+
+  function startSend(files: Att[], link: string | null) {
+    tab = 'tasks';
+    if (!send) send = { files: [], link: '', dest: 'task', taskId: '', folderId: '', newFolder: false, tasks: null, tasksErr: null, detail: null, err: null };
+    addFiles(files, send.files);
+    if (link) send.link = link;
+    send.err = null;
+    view = { kind: 'send' };
+    render();
+    loadSendTasks();
+    if (!foldersLoaded && driveState === 'idle') {
+      driveState = 'loading';
+      api.driveFolders().then((r) => { folders = r.items; driveState = 'ok'; }).catch(() => { driveState = 'off'; })
+        .finally(() => { foldersLoaded = true; if (view.kind === 'send') renderSend(); });
+    }
+  }
+  function loadSendTasks() {
+    const s = send; if (!s || s.tasks) return;
+    api.tasks('mine', 'in_progress,revision', 50)
+      .then((r) => { s.tasks = r.items; if (!s.taskId && r.items.length === 1) pickSendTask(r.items[0]!.id); })
+      .catch((e) => { s.tasksErr = errMsg(e); s.tasks = []; })
+      .finally(() => { if (view.kind === 'send') renderSend(); });
+  }
+  function pickSendTask(id: string) {
+    const s = send; if (!s) return;
+    s.taskId = id; s.detail = null; s.err = null;
+    if (!id) { renderSend(); return; }
+    api.detail(id).then((d) => { if (send === s && s.taskId === id) s.detail = d; }).catch(() => {}).finally(() => { if (view.kind === 'send') renderSend(); });
+    renderSend();
+  }
+  function leaveSend() {
+    if (send && send.files.length === 0 && !send.link && uploads.length === 0) send = null;
+    view = { kind: 'list' }; render();
+  }
+
+  function fileCard(f: Att, onRemove: () => void): HTMLElement {
+    const c = h('div', 'sx-file');
+    const t = h('span', 'sx-ftile'); t.append(ico(ICON.file, 20));
+    const i = h('div', 'cx-ai'); i.append(h('span', 'cx-an', f.name), h('span', 'cx-as', `${fmtSize(f.size)} • ${fileKind(f.name)}`));
+    const x = h('button', 'xbtn'); x.type = 'button'; x.title = `Hapus ${f.name}`; x.setAttribute('aria-label', `Hapus ${f.name}`); x.append(ico(ICON.x, 14)); x.addEventListener('click', onRemove);
+    c.append(t, i, x);
+    return c;
+  }
+
+  function renderSend(): void {
+    const s = send;
+    if (!s) { view = { kind: 'list' }; return renderTasks(); }
+    keepScroll(() => {
+      const wrap = h('div', 'cx-pane sx');
+      if (!s.files.length && !s.link && uploads.length === 0) { leaveSend(); return; }
+      const bar = h('div', 'cx-bar');
+      const back = btn('← Tugas', 'sm ghost', () => leaveSend());
+      bar.append(back, h('span', 'cx-h', 'Kirim file dari island'));
+      wrap.append(bar);
+      if (s.err) wrap.append(errBox(s.err));
+
+      const inflight = uploads.some((u) => u.state === 'running');
+      if (s.files.length || s.link) {
+        const box = h('div', 'sx-card');
+        s.files.forEach((f) => box.append(fileCard(f, () => { s.files = s.files.filter((x) => x !== f); if (!s.files.length && !s.link) leaveSend(); else renderSend(); })));
+        if (s.link) {
+          const c = h('div', 'sx-file'); const t = h('span', 'sx-ftile'); t.append(ico(ICON.link, 20));
+          const i = h('div', 'cx-ai'); i.append(h('span', 'cx-an', s.link), h('span', 'cx-as', 'Tautan'));
+          const x = h('button', 'xbtn'); x.type = 'button'; x.setAttribute('aria-label', 'Hapus tautan'); x.append(ico(ICON.x, 14));
+          x.addEventListener('click', () => { s.link = ''; if (!s.files.length) leaveSend(); else renderSend(); });
+          c.append(t, i, x); box.append(c);
+        }
+        wrap.append(box);
+
+        wrap.append(h('div', 'sx-lbl', 'Kirim ke'));
+        const seg = h('div', 'sx-seg'); seg.setAttribute('role', 'tablist');
+        ([['task', 'Tugas'], ['drive', 'Folder Drive']] as ['task' | 'drive', string][]).forEach(([k, l]) => {
+          const b = h('button', 'sx-segb', l); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(s.dest === k));
+          b.addEventListener('click', () => { s.dest = k; s.err = null; renderSend(); });
+          seg.append(b);
+        });
+        wrap.append(seg);
+
+        let folderLine: string | null = null;
+        if (s.dest === 'task') {
+          const sel = h('select', 'cx-in sx-sel'); sel.setAttribute('aria-label', 'Pilih tugas');
+          sel.append(opt('', s.tasks === null ? 'Memuat tugas…' : (s.tasks.length ? 'Pilih tugas…' : 'Belum ada tugas yang sedang dikerjakan')));
+          (s.tasks ?? []).forEach((t) => sel.append(opt(t.id, `${t.title} · ${STATUS_TEXT[t.status]}`)));
+          sel.value = s.taskId; sel.disabled = s.tasks === null || s.tasks.length === 0;
+          sel.addEventListener('change', () => pickSendTask(sel.value));
+          wrap.append(sel);
+          if (s.tasksErr) wrap.append(errBox(s.tasksErr));
+          if (s.detail && !s.detail.can_submit) wrap.append(h('p', 'cx-hint', 'Anda tidak dapat mengirim hasil untuk tugas ini.'));
+          if (s.detail?.drive_folder) folderLine = s.detail.drive_folder.name;
+        } else {
+          const sel = h('select', 'cx-in sx-sel'); sel.setAttribute('aria-label', 'Pilih folder Drive');
+          sel.append(opt('', driveState === 'loading' ? 'Memuat folder…' : driveState === 'off' ? 'Google Drive belum tersambung' : 'Pilih folder Drive…'));
+          folders.forEach((d) => sel.append(opt(d.id, d.name)));
+          sel.value = s.folderId; sel.disabled = driveState !== 'ok';
+          sel.addEventListener('change', () => { s.folderId = sel.value; renderSend(); });
+          wrap.append(sel);
+          if (s.link) wrap.append(h('p', 'cx-hint', 'Tautan tidak ikut dikirim ke Drive — hanya file.'));
+          folderLine = folders.find((d) => d.id === s.folderId)?.name ?? null;
+        }
+        if (folderLine) {
+          const r = h('div', 'sx-path'); r.append(ico(ICON.folder, 16), h('span', 'sx-pm', 'Disimpan di Drive'), h('span', 'sx-ps', '›'), h('b', '', folderLine));
+          wrap.append(r);
+        }
+
+        const act = h('div', 'sx-actions');
+        act.append(btn('Batal', '', () => { s.files = []; s.link = ''; leaveSend(); }));
+        const label = s.dest === 'task' ? 'Kirim submission' : 'Kirim ke Drive';
+        const go = h('button', 'cx-btn pri sx-go'); go.type = 'button'; go.append(ico(ICON.up, 16), h('span', '', label));
+        const ok = s.dest === 'task'
+          ? !!s.taskId && (!s.detail || s.detail.can_submit) && (s.files.length > 0 || !!s.link)
+          : !!s.folderId && s.files.length > 0;
+        go.disabled = !ok || inflight;
+        go.addEventListener('click', () => startJob(s));
+        act.append(go); wrap.append(act);
+      }
+
+      // tracker
+      const sec = (title: string, st: Upl['state']) => {
+        const list = uploads.filter((u) => u.state === st);
+        if (!list.length) return;
+        wrap.append(h('div', 'sx-lbl up', title));
+        list.forEach((u) => wrap.append(uplCard(u)));
+      };
+      sec('MENGUNGGAH', 'running'); sec('BERHASIL', 'done'); sec('GAGAL', 'fail');
+      mount(wrap);
+    });
+  }
+
+  function uplCard(u: Upl): HTMLElement {
+    const c = h('div', `sx-up ${u.state}`);
+    c.dataset.job = String(u.id);
+    const ic = h('span', `sx-uic ${u.state}`);
+    ic.append(ico(u.state === 'running' ? ICON.drop : u.state === 'done' ? ICON.check : '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><path d="M12 16.5h.01"/>', 20));
+    const mid = h('div', 'cx-ai');
+    if (u.state === 'running') {
+      mid.append(h('span', 'cx-an', `Mengunggah ke ${u.dest}…`));
+      const bar = h('div', 'sx-bar'); const i = h('i'); i.style.width = `${u.pct}%`; bar.append(i);
+      const row = h('div', 'sx-barrow'); row.append(bar, h('span', 'sx-pct', `${u.pct}%`));
+      mid.append(row);
+    } else if (u.state === 'done') {
+      mid.append(h('span', 'cx-an', u.okTitle), h('span', 'cx-as', u.okCaption));
+    } else {
+      mid.append(h('span', 'cx-an', 'Gagal mengunggah'), h('span', 'cx-as', u.err));
+    }
+    c.append(ic, mid);
+    if (u.state === 'done' && u.taskId) { const b = btn('Lihat tugas', 'sm', () => openDetail(u.taskId!)); c.append(b); }
+    if (u.state === 'fail') c.append(btn('Retry', 'sm danger', () => u.run()));
+    const x = h('button', 'xbtn'); x.type = 'button'; x.title = u.state === 'running' ? 'Batalkan sisa file' : 'Tutup'; x.setAttribute('aria-label', x.title); x.append(ico(ICON.x, 14));
+    x.addEventListener('click', () => {
+      if (u.state === 'running') { u.cancelled = true; toast('Sisa file dibatalkan setelah file berjalan selesai.', 'info'); return; }
+      uploads.splice(uploads.indexOf(u), 1); pushUpl();
+    });
+    c.append(x);
+    return c;
+  }
+
+  function startJob(s: SendS) {
+    const files = s.files.slice(); const link = s.link.trim();
+    if (s.dest === 'task' && link && !isHttpUrl(link)) { s.err = 'Tautan harus berupa URL http:// atau https:// yang valid.'; renderSend(); return; }
+    const u: Upl = {
+      id: ++uplSeq, kind: s.dest, label: '', dest: '', paths: files.map((f) => f.path), sizes: Object.fromEntries(files.map((f) => [f.path, f.size])),
+      pct: 0, state: 'running', err: '', cancelled: false, versions: {}, run: () => {}, okTitle: '', okCaption: '',
+    };
+    if (s.dest === 'task') {
+      const t = s.tasks?.find((x) => x.id === s.taskId); const d = s.detail;
+      u.taskId = s.taskId; u.dest = d?.drive_folder?.name ?? t?.title ?? 'tugas'; u.label = `Mengunggah ke ${u.dest}…`;
+      u.okTitle = 'Submission terkirim'; u.okCaption = `${t?.title ?? 'Tugas'} • menunggu review`;
+      const taskId = s.taskId; const msg = '';
+      u.run = () => { void runJob(u, async () => {
+        for (const f of files) {
+          if (u.cancelled) throw new Error('Dibatalkan');
+          if (u.versions[f.path]) continue;
+          u.versions[f.path] = (await ipc.uploadFile(taskId, f.path)).version_id;
+        }
+        await api.submit({ task_id: taskId, message: msg || undefined, link: link || undefined, version_ids: files.map((f) => u.versions[f.path]!).filter(Boolean) });
+        tasksLoadedAt = 0; tasks = null;
+        host.sent({ title: 'Submission terkirim', caption: `${t?.title ?? 'Tugas'} • ${files.length ? `${files.length} file` : 'tautan'}`, taskId });
+      }); };
+    } else {
+      const f = folders.find((x) => x.id === s.folderId);
+      u.dest = f?.name ?? 'Drive'; u.label = `Mengunggah ke ${u.dest}…`;
+      u.okTitle = 'File tersimpan di Drive'; u.okCaption = `Disimpan di Drive › ${u.dest}`;
+      const folderId = s.folderId;
+      u.run = () => { void runJob(u, async () => {
+        for (const p of u.paths) {
+          if (u.cancelled) throw new Error('Dibatalkan');
+          if (u.versions[p]) continue;
+          await ipc.uploadToDrive(folderId, p);
+          u.versions[p] = 'ok';
+        }
+        host.sent({ title: 'File tersimpan di Drive', caption: `Disimpan di Drive › ${u.dest}` });
+      }); };
+    }
+    uploads.push(u);
+    s.files = []; s.link = ''; s.taskId = ''; s.detail = null; s.err = null;
+    u.run();
+  }
+
+  async function runJob(u: Upl, fn: () => Promise<void>) {
+    u.state = 'running'; u.err = ''; u.pct = 0; u.cancelled = false; pushUpl();
+    try {
+      await fn();
+      u.state = 'done'; u.pct = 100;
+      ipc.refreshMe().then((m) => { me = m; refreshChrome(); }).catch(() => {});
+    } catch (e) {
+      u.state = 'fail'; u.err = (e as Error)?.message === 'Dibatalkan' ? 'Dibatalkan oleh pengguna' : errMsg(e);
+    }
+    pushUpl();
+  }
+
   // ------------------------------------------------------------------ events from the host
   listen<{ path: string; sent: number; total: number }>('upload-progress', (e) => {
     const pct = e.payload.total ? Math.round((e.payload.sent / e.payload.total) * 100) : 0;
     progress[e.payload.path] = pct;
+    uploads.forEach((u) => {
+      if (u.state !== 'running' || !(e.payload.path in u.sizes)) return;
+      const total = u.paths.reduce((a, p) => a + (u.sizes[p] ?? 0), 0) || 1;
+      const done = u.paths.reduce((a, p) => a + (p === e.payload.path ? e.payload.sent : u.versions[p] ? u.sizes[p] ?? 0 : 0), 0);
+      const np = Math.min(99, Math.round((done / total) * 100));
+      if (np !== u.pct) {
+        u.pct = np;
+        const card = body.querySelector<HTMLElement>(`[data-job="${u.id}"]`);
+        const bar = card?.querySelector<HTMLElement>('.sx-bar i'); if (bar) bar.style.width = `${np}%`;
+        const pc = card?.querySelector<HTMLElement>('.sx-pct'); if (pc) pc.textContent = `${np}%`;
+        host.upload(uplSummary());
+      }
+    });
     body.querySelectorAll<HTMLElement>('[data-prog]').forEach((el) => {
       if (el.dataset.prog === e.payload.path) { const i = el.firstElementChild as HTMLElement | null; if (i) i.style.width = `${pct}%`; }
     });
@@ -976,7 +1236,15 @@ export function createCenter(host: CenterHost): Center {
     refreshChrome,
     async drop(paths) {
       const target: Att[] | null = tab === 'tasks' && view.kind === 'submit' && sub && !sub.busy ? sub.files : tab === 'new' && form ? form.files : null;
-      if (!target) { toast('Buka tugas yang sedang dikerjakan lalu pilih "Selesaikan Tugas", atau tab "Tugas Baru", untuk melampirkan file.', 'info'); return true; }
+      if (!target) {
+        try {
+          const r = await ipc.checkFiles(paths);
+          if (r.files.length) startSend(r.files, null);
+          if (r.skipped > 0) toast(`${r.skipped} file dilewati (tipe tidak didukung atau lebih dari 10 MB).`, 'err');
+          else if (!r.files.length) toast('Tidak ada file yang valid.', 'err');
+        } catch (e) { toast(errMsg(e), 'err'); }
+        return true;
+      }
       try {
         const r = await ipc.checkFiles(paths);
         const n = addFiles(r.files, target);
@@ -990,18 +1258,24 @@ export function createCenter(host: CenterHost): Center {
       if (tab === 'tasks' && view.kind === 'submit' && sub && !sub.busy) {
         if (!isHttpUrl(link)) { toast('Tautan tidak valid.', 'err'); return true; }
         sub.link = link.trim(); sub.err = null; renderSubmit(); toast('Tautan ditempel.', 'ok');
-      } else toast('Tempel tautan di layar "Selesaikan Tugas".', 'info');
+      } else if (isHttpUrl(link)) startSend([], link.trim());
+      else toast('Tautan tidak valid.', 'err');
       return true;
     },
     setDragOver(v) { root.classList.toggle('dragover', v); },
+    startSend: (files, link) => startSend(files, link),
+    openTask: (id) => { openDetail(id); },
+    retryFailed() { uploads.filter((u) => u.state === 'fail').forEach((u) => u.run()); },
+    clearUploads() { for (let i = uploads.length - 1; i >= 0; i--) if (uploads[i]!.state !== 'running') uploads.splice(i, 1); host.upload(uplSummary()); },
     back() {
+      if (view.kind === 'send' && !uploads.some((u) => u.state === 'running')) { leaveSend(); return true; }
       if (view.kind === 'submit' && sub && !sub.busy) { view = { kind: 'detail', id: sub.task.id }; render(); return true; }
       if (view.kind === 'detail' && tab === 'tasks') { toList(); return true; }
       return false;
     },
     // "Must stay open": a drag/upload/save/dialog is running, or the user is on a screen that waits for files
     // dragged in from another window (Selesaikan Tugas, Tugas Baru). Blur and auto-collapse both respect this.
-    busy() { return dialogOpen || dragging || saving || acting || !!sub?.busy || (tab === 'tasks' && view.kind === 'submit') || tab === 'new'; },
+    busy() { return dialogOpen || dragging || saving || acting || !!sub?.busy || uploads.some((u) => u.state === 'running') || (tab === 'tasks' && view.kind === 'submit') || tab === 'new'; },
   };
   return center;
 }

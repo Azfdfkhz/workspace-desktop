@@ -53,6 +53,7 @@ fn map_error(status: u16, body: &Value) -> CmdError {
         code,
         message: msg,
         seconds: None,
+        remaining: None,
     }
 }
 

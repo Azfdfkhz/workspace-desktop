@@ -34,6 +34,13 @@ pub fn get_phase(st: St<'_>) -> Value {
         "settings": st.settings.lock().unwrap().clone(),
         "lockout_seconds": security::lockout_remaining(&st),
         "me": if st.phase() == "ready" { st.me.lock().unwrap().clone() } else { None },
+        // Last known identity, also while locked (lock screen user chip). Never contains tokens.
+        "profile": st.me.lock().unwrap().as_ref().map(|m| json!({
+            "display_name": m["user"]["display_name"],
+            "email": m["user"]["email"],
+            "workspace_name": m["workspace"]["name"],
+            "role": m["role"],
+        })),
     })
 }
 
@@ -466,10 +473,37 @@ pub(crate) fn validate_upload_url(raw: &str, server_url: Option<&str>) -> CmdRes
     Ok(u)
 }
 
+/// Merge the destination (`task_id` or `folder_id`) with the per-request fields.
+fn with_fields(target: &Value, extra: Value) -> Value {
+    let mut out = target.clone();
+    if let (Some(o), Some(e)) = (out.as_object_mut(), extra.as_object()) {
+        for (k, v) in e {
+            o.insert(k.clone(), v.clone());
+        }
+    }
+    out
+}
+
 #[tauri::command(rename_all = "snake_case")]
-pub async fn upload_file(app: AppHandle, task_id: String, path: String) -> CmdResult<Value> {
+pub async fn upload_file(
+    app: AppHandle,
+    task_id: Option<String>,
+    folder_id: Option<String>,
+    path: String,
+) -> CmdResult<Value> {
     let st = app.state::<AppState>();
     ensure_unlocked(&st)?;
+    // Destination: a task (submission / references) or a Google Drive folder (island "Kirim ke Folder Drive").
+    let target = match (task_id.as_deref(), folder_id.as_deref()) {
+        (Some(t), None) if !t.is_empty() => json!({ "task_id": t }),
+        (None, Some(f)) if !f.is_empty() => json!({ "folder_id": f }),
+        _ => {
+            return Err(CmdError::new(
+                "validation",
+                "Tujuan upload harus tugas atau folder Drive",
+            ))
+        }
+    };
     let name = std::path::Path::new(&path)
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -506,7 +540,7 @@ pub async fn upload_file(app: AppHandle, task_id: String, path: String) -> CmdRe
         &app,
         "POST",
         "/api/desktop/uploads",
-        Some(&json!({ "task_id": task_id, "file_name": name, "file_size": size })),
+        Some(&with_fields(&target, json!({ "file_name": name, "file_size": size }))),
     )
     .await?;
     let upload_url_raw = slot["upload_url"]
@@ -590,7 +624,10 @@ pub async fn upload_file(app: AppHandle, task_id: String, path: String) -> CmdRe
         &app,
         "POST",
         "/api/desktop/uploads/complete",
-        Some(&json!({ "task_id": task_id, "path": spath, "file_name": name, "file_size": size })),
+        Some(&with_fields(
+            &target,
+            json!({ "path": spath, "file_name": name, "file_size": size }),
+        )),
     )
     .await
 }

@@ -108,3 +108,23 @@ Basis: arsip "Full UI Design Pass" (sidebar, title bar, panel 1040×720) + imple
 - Perubahan tinggi kecil (<30px) saat konten memuat diabaikan; ResizeObserver di-debounce 120ms.
 - Diuji hanya di Chromium (mock); WebKitGTK & Rust belum diuji/dikompilasi.
 - Akar terpotong (screenshot Mint): jendela island `resizable(false)` → GTK mengunci ukuran & mengabaikan `set_size`, jadi kapsul melebar tapi jendela tetap ±175px. Sekarang `resizable(true)` + min/max size di-reset setiap resize.
+
+## Round 3 (Redesign v2 — status, upload tujuan, Quick Menu, PIN & Workspace)
+
+Done
+- Island: idle capsule (icon · "N task aktif" · "x terlambat • y direview"), 8 status pills (deadline dekat, terlambat, menunggu review, revisi diminta, submission terkirim, tugas baru, disetujui, leader perlu review). Auto-return to idle after 4 s (hover pauses); terlambat and revisi stay until closed.
+- Hover preview: tabs Dashboard / Task / Notifikasi are real tabs now (Task shows status badges), Online/Offline pill, drop zone. Light and dark follow Settings → theme.
+- Drop / pick / paste → "Kirim file dari island": file cards, Kirim ke Tugas | Folder Drive, Drive path row, progress / berhasil / gagal cards with Retry; upload and error pills when the center is collapsed.
+- Floating bubble: orb with red badge, Quick Menu (Tugas Saya, Kalender, Notifikasi, Files, Pengaturan, Lainnya → Media, Notes, Quick Tools), mini player (local audio, blob URLs, no extra Rust).
+- Task center re-skinned onto the v2 tokens (it was still Sage Organic); capsule.css / tokens.css are now actually wired in (they were orphaned before).
+- Auth: landscape shell, 6-box PIN (keyboard only), wrong / locked states with countdown, workspace picker. See CONTRACT.md addendum.
+
+Not verified (no Rust toolchain crates / node_modules in the build sandbox)
+- `cargo check`, `npm run build`, `npm test` were not run. TypeScript was typechecked with stubs, pill logic unit-tested with a shim, UI rendered in Chromium with mocked Tauri.
+- Real window behaviour on Linux Mint (always-on-top, click-through margins, fit_auth height).
+
+Known gaps
+- The bubble orb is pinned (no free dragging / edge snapping yet) — needs a Rust `bubble_move` command.
+- "Masuk ulang dengan OTP" is shipped as "Lupa PIN?" (Recovery Code): OTP bypass of the local PIN needs a backend decision.
+- `show_clock` setting no longer affects the idle capsule (the new design has no clock there); the clock lives in the hover preview and center.
+- Old `bubble.test.ts` removed (it tested the previous bubble.ts internals); replaced by `src/island/pills.test.ts`.

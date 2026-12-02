@@ -25,11 +25,11 @@ static BUBBLE_PENDING_SHOW: AtomicBool = AtomicBool::new(false);
 
 const PANEL_W: f64 = 1040.0;
 const PANEL_H: f64 = 720.0;
-/// Auth window = 420px card + 20px transparent margin per side (room for the card shadow);
-/// the height is refined by `fit_auth` to the card's content.
-const AUTH_W: f64 = 460.0;
-const AUTH_H: f64 = 420.0;
-const AUTH_MIN_H: f64 = 260.0;
+/// Auth window = 720px landscape card + 20px transparent margin per side (room for the card shadow);
+/// the height is refined by `fit_auth` to the card's content (card min-height 440 -> fits 1366x768).
+const AUTH_W: f64 = 760.0;
+const AUTH_H: f64 = 500.0;
+const AUTH_MIN_H: f64 = 480.0;
 const AUTH_MAX_H: f64 = 760.0;
 const MIN_W: f64 = 480.0;
 const MIN_H: f64 = 560.0;

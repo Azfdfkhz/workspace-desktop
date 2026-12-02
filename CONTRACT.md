@@ -154,3 +154,19 @@ Server rules (PRD §10, must be enforced server-side, never only in the UI):
 
 ### Drive uploads
 The desktop client still uploads through `uploads/*` (Supabase storage). Mirroring to the task's Drive folder, storing `drive_file_id` and confirming the upload is the **server's** job; a submission must only succeed after the server confirms the stored file (PRD §8, last paragraph).
+
+## Addendum — Redesign v2 round 3 (status pills, Kirim ke, Quick Menu, PIN & Pilih Workspace)
+
+All additions are optional for the web app: the desktop app degrades gracefully when an endpoint is missing.
+
+| Endpoint | Used by | Notes |
+|---|---|---|
+| `GET /api/desktop/workspaces` → `{ items: [{ id, name, role: 'leader'\|'management'\|'member', member_count, stats?: { open, revision, unread } }], current_id? }` | Pilih Workspace (once per login) | ≤1 item or any error ⇒ the picker is skipped. |
+| `POST /api/desktop/workspaces/select` `{ workspace_id }` | Pilih Workspace → "Lanjutkan" | After success the app calls `refresh_me`; `/me` must return the chosen workspace. |
+| `POST /api/desktop/uploads` and `POST /api/desktop/uploads/complete` with `{ folder_id, file_name, file_size }` (instead of `task_id`) | Island "Kirim ke → Folder Drive" | Same presigned-upload pipeline as task uploads; exactly one of `task_id` / `folder_id` is sent. |
+| `GET /api/desktop/notifications?unread=1&limit=10` | Status pills | `event_type` is matched by keyword: `revision`→Revisi diminta, `approved`/`completed`→Disetujui, `submitted`/`submission`/`review`→Menunggu review (member) or Review (leader/management), `assign`/`created`/`proposed`→Tugas baru. Anything else → generic notification pill. |
+| `/calendar`, `/files` (web routes) | Quick Menu → Kalender, Files via `open_web` | Adjust in `src/bubble.ts` (`qm:calendar`, `qm:files`) if the web routes differ. |
+
+Tauri command change: `upload_file(task_id?: string, folder_id?: string, path)` — exactly one destination is required.
+`get_phase` now also returns `profile { display_name, email, workspace_name, role }` (last known user, also while locked).
+`CmdError` gained `remaining?: number` (PIN attempts left, `bad_password` only).

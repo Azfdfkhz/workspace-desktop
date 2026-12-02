@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ipc, on, type Me, type NavTarget, type PendingDrop, type Phase, type Settings, type View } from './lib/ipc';
-import { Setup, Lock, WorkspaceLogin } from './screens/auth';
+import { ipc, on, type Me, type NavTarget, type PendingDrop, type Phase, type Profile, type Settings, type View, type WorkspaceList } from './lib/ipc';
+import { Setup, Lock, WorkspaceLogin, WorkspacePicker } from './screens/auth';
 import { Home, TaskList, TaskDetailView, CreateTask } from './screens/tasks';
 import { Notifications, SettingsScreen } from './screens/misc';
 import { Spinner } from './ui';
@@ -22,6 +22,10 @@ export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [lockout, setLockout] = useState(0);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  // Right after a workspace login with > 1 workspace: hold the auth layout until one is chosen (once per login).
+  const [picker, setPicker] = useState<WorkspaceList | null>(null);
+  const phaseRef = useRef<Phase | null>(null);
   const [nav, setNav] = useState<NavTarget>(() => {
     // Rust opens the panel as index.html?view=..&id=.. (tray, shortcut, notification click).
     const q = new URLSearchParams(window.location.search); const v = q.get('view') as View | null;
@@ -33,20 +37,37 @@ export default function App() {
   const [pending, setPending] = useState<PendingDrop>(null);
   const wizardInit = useRef(false);
 
+  const commitPhase = useCallback((p: Phase) => { phaseRef.current = p; setPhase(p); }, []);
+  const picking = useRef(false);
+  // Right after a workspace login: GET /api/desktop/workspaces. Missing endpoint, an error or <= 1 item => straight to the app.
+  // The phase stays 'login' while we ask, so the dock layout never flashes before the picker.
+  const enterReady = useCallback(async (m: Me) => {
+    if (picking.current) return;
+    picking.current = true;
+    let list: WorkspaceList | null = null;
+    try { const w = await ipc.workspaces(); if (Array.isArray(w?.items) && w.items.length > 1) list = w; } catch { /* no picker */ }
+    picking.current = false;
+    setMe(m); setExpired(false);
+    if (list) setPicker(list);
+    commitPhase('ready');
+  }, [commitPhase]);
+
   const load = useCallback(async () => {
     const r = await ipc.getPhase();
-    setSettings(r.settings); setMe(r.me); setLockout(r.lockout_seconds);
+    setSettings(r.settings); setMe(r.me); setLockout(r.lockout_seconds); setProfile(r.profile);
     if (r.phase === 'setup' && !wizardInit.current) { wizardInit.current = true; setWizard(true); }
-    setPhase(r.phase);
-  }, []);
+    if (r.phase === 'ready' && phaseRef.current === 'login' && r.me) { void enterReady(r.me); return; }
+    if (picking.current) return;
+    commitPhase(r.phase);
+  }, [commitPhase, enterReady]);
 
-  useEffect(() => { load().catch(() => setPhase('locked')); }, [load]);
+  useEffect(() => { load().catch(() => commitPhase('locked')); }, [load]);
   useEffect(() => { if (settings) applyTheme(settings.theme); }, [settings?.theme]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!phase) return;
-    ipc.panelMode(phase === 'ready' && !wizard ? 'dock' : 'auth').catch(() => {});
-  }, [phase, wizard]);
+    ipc.panelMode(phase === 'ready' && !wizard && !picker ? 'dock' : 'auth').catch(() => {});
+  }, [phase, wizard, picker]);
 
   const go = useCallback((view: View, id?: string) => {
     setNav((cur) => { setStack((s) => [...s.slice(-8), cur]); return { view, id }; });
@@ -66,16 +87,22 @@ export default function App() {
       on('drop-pending', () => { ipc.pendingDrop().then(setPending).catch(() => {}); }),
     ];
     ipc.pendingDrop().then(setPending).catch(() => {}); // a drop on the island may have created this window
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') ipc.panelClose().catch(() => {}); };
+    // Esc closes the dock panel only; auth screens (PIN typing, picker) must never vanish on Esc.
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && phaseRef.current === 'ready') ipc.panelClose().catch(() => {}); };
     window.addEventListener('keydown', key);
     return () => { window.removeEventListener('keydown', key); un.forEach((p) => p.then((f) => f()).catch(() => {})); };
   }, [load]);
 
   if (!phase || !settings) return <Spinner />;
+  if (picker && me) return (
+    <WorkspacePicker me={me} list={picker}
+      onDone={(m) => { setMe(m); setPicker(null); commitPhase('ready'); }}
+      onSwitchAccount={() => { ipc.wsLogout().catch(() => {}).finally(() => { setPicker(null); setMe(null); load().catch(() => {}); }); }} />
+  );
   if (wizard) return <Setup settings={settings} onDone={() => { setWizard(false); load().catch(() => {}); }} />;
   if (phase === 'setup') return <Setup settings={settings} onDone={() => load().catch(() => {})} />;
-  if (phase === 'locked') return <Lock lockoutSeconds={lockout} onUnlocked={() => load().catch(() => {})} />;
-  if (phase === 'login') return <WorkspaceLogin notice={expired ? 'Sesi berakhir. Silakan masuk kembali.' : null} onLoggedIn={(m) => { setExpired(false); setMe(m); setPhase('ready'); }} />;
+  if (phase === 'locked') return <Lock lockoutSeconds={lockout} profile={profile} onUnlocked={() => load().catch(() => {})} />;
+  if (phase === 'login') return <WorkspaceLogin notice={expired ? 'Sesi berakhir. Silakan masuk kembali.' : null} onLoggedIn={(m) => { void enterReady(m); }} />;
   if (!me) return <Spinner />;
 
   const quickCreate = me.role !== 'member';

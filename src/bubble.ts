@@ -1,25 +1,37 @@
-// Dynamic Island (vanilla TS on purpose: always alive, no React). PRD FR-03..FR-08 + design "glass island".
+// Dynamic Island + Floating Bubble (vanilla TS on purpose: always alive, no React).
+// Design: "Redesign v2" tokens + sheets "Dynamic Island — status tugas" and "Upload dengan tujuan & Quick Menu".
+//   idle pill · status pills (deadline, terlambat, review, revisi, terkirim, tugas baru, disetujui, leader review)
+//   upload / error pills · hover preview (Dashboard · Task · Notifikasi + drop zone) · task center (center.ts)
+//   floating bubble (orb + badge) with Quick Menu (+ Lainnya: Media, Notes, Quick Tools).
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { createCenter } from './island/center';
+import './island/capsule.css';
+import { ipc, type IslandSettings, type Notif, type Role, type TaskSummary } from './lib/ipc';
+import { createCenter, type UploadSummary } from './island/center';
+import { h, relTime } from './island/dom';
+import { fill, I, svgIcon } from './island/icons';
+import { createMedia } from './island/media';
+import { ACTIVE, api } from './island/model';
+import {
+  DEADLINE_SOON_MIN, PILL_AUTO_MS, deadlinePill, idleText, minutesUntil, notifPill, overduePill, sentPill, taskBadge, type PillSpec,
+} from './island/pills';
 
-type IslandCfg = {
-  behavior: 'auto' | 'compact'; show_clock: boolean; show_task_indicator: boolean; show_notification_count: boolean;
-  animation_enabled: boolean; expand_on_hover: boolean; clock_24h: boolean;
-  display_mode: 'island' | 'bubble'; always_on_top: boolean; auto_collapse: boolean; auto_collapse_delay: number;
-  opacity: number; expanded_width: number; expanded_height: number;
-  stealth: boolean;
-};
 type S = {
   locked: boolean; offline: boolean; unread: number; phase: string;
   activeTasks: number; overdueTasks: number; inReview: number; revision: number;
-  nextDue: string | null; lastUpdated: number | null; people: string[]; peopleMore: number; island: IslandCfg;
+  nextDue: string | null; lastUpdated: number | null; people: string[]; peopleMore: number; island: IslandSettings;
 };
+type View = 'center' | 'peek' | 'upload' | 'error' | 'pill' | 'idle' | 'orb';
+type PeekTab = 'dashboard' | 'task' | 'notif';
+type Qm = 'closed' | 'menu' | 'more' | 'notes' | 'tools';
 
 const el = document.getElementById('bubble') as HTMLDivElement;
 const live = document.getElementById('live') as HTMLDivElement;
 const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-const PAD_W = 24; const PAD_H = 22; // window = capsule + padding declared in bubble.html (12+12 sides, 6 top + 16 bottom)
+const PAD_W = 32; // window = capsule + body padding declared in capsule.css (16 + 16 sides)
+const padH = (v: View) => (v === 'orb' ? 40 : 36); // 8 top + 28 bottom (bubble mode: 16 + 24)
+const PEEK_W = 680;
+const STALE_MS = 30_000;
 
 let state: S = {
   locked: false, offline: false, unread: 0, phase: 'locked', activeTasks: 0, overdueTasks: 0, inReview: 0, revision: 0,
@@ -27,136 +39,320 @@ let state: S = {
   island: { behavior: 'auto', show_clock: true, show_task_indicator: true, show_notification_count: true, animation_enabled: true, expand_on_hover: true, clock_24h: true,
     display_mode: 'island', always_on_top: true, auto_collapse: true, auto_collapse_delay: 20, opacity: 1, expanded_width: 580, expanded_height: 540, stealth: false },
 };
+let theme: 'system' | 'light' | 'dark' = 'system';
+let role: Role | null = null;
 let hover = false; let pinned = false; let focused = false; let dragging = false;
-let alertMsg: { text: string; kind: 'bad' | 'info' } | null = null; let alertTimer: number | undefined; let lastMode = '';
 let centerOpen = false; let collapseTimer: number | undefined; let pointerInside = false;
-let dropMsg: { text: string; kind: 'ok' | 'err' } | null = null; let dropTimer: number | undefined;
+let pills: PillSpec[] = []; let pillTimer: number | undefined;
+let upl: UploadSummary = { running: false, label: '', pct: 0, failed: false, failText: '' };
+let peekTab: PeekTab = 'dashboard';
+let peekTasks: TaskSummary[] | null = null; let peekTasksAt = 0; let peekTasksLoading = false;
+let peekNotifs: Notif[] | null = null; let peekNotifsAt = 0; let peekNotifsLoading = false;
+let qm: Qm = 'closed';
 let curW = 0; let curH = 0; let winW = 0; let winH = 0; let token = 0; let rendering = false; let booted = false;
-let hoverTimer: number | undefined; let shrinkTimer: number | undefined; let lastLive = '';
+let hoverTimer: number | undefined; let shrinkTimer: number | undefined; let lastLive = ''; let lastView: View | '' = '';
+const seenNotifs = new Set<string>(); let notifsSeeded = false; let alertedDue = '';
 
 // ---------- helpers ----------
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: string): HTMLElementTagNameMap[K] {
-  const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n;
-}
-const svg = (inner: string, size: number, cls = '') => { const w = h('span'); w.style.display = 'inline-flex'; w.innerHTML = `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`; return w; };
-const ICON = {
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5h4"/>',
-  people: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.5-3.2 2.8-5 5.5-5s5 1.8 5.5 5"/><path d="M16 5.2a3 3 0 0 1 0 5.6M17.5 14.4c2 .5 3.3 2.2 3.6 4.6"/>',
-  arrow: '<path d="M7 17 17 7M9 7h8v8"/>',
-  drop: '<path d="M4 13v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/><path d="M12 4v10M8 10l4 4 4-4"/>',
-  lock: '<rect x="4" y="10.5" width="16" height="10" rx="2.5" fill="currentColor" stroke="none"/><path d="M7.5 10.5V8a4.5 4.5 0 0 1 9 0v2.5"/>',
-};
 const animated = () => state.island.animation_enabled && !reduceMotion?.matches;
+const isBubble = () => state.island.display_mode === 'bubble';
+const isLeader = () => role === 'leader' || role === 'management';
 const hhmm = (d: Date, h24 = true) => new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: h24 ? 'h23' : 'h12' }).format(d);
 const clockText = () => hhmm(new Date(), state.island.clock_24h);
 const dateText = () => new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date());
-const clockEl = (cls = '') => h('span', `clk ${cls}`.trim(), clockText());
+const clockEl = () => h('span', 'clk', clockText());
+const ic = (inner: string, size = 18, cls = '') => svgIcon(inner, size, cls);
+const btn = (cls: string, act: string, label?: string, aria?: string) => {
+  const b = h('button', cls, label); b.type = 'button'; b.dataset.act = act; if (aria) b.setAttribute('aria-label', aria); return b;
+};
+const AV_COLORS = ['#6d8cf5', '#59c08a', '#e57f7f', '#a98be8', '#e5a95c'];
+const avColor = (i: string) => AV_COLORS[[...i].reduce((a, c) => a + c.charCodeAt(0), 0) % AV_COLORS.length]!;
+const errText = (e: unknown) => (typeof e === 'object' && e && 'message' in e ? String((e as { message: unknown }).message) : String(e)) || 'Gagal';
 
-function fmtDue(iso: string): string {
-  const d = new Date(iso); if (Number.isNaN(d.getTime())) return '—';
-  const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const days = Math.round((start(d) - start(new Date())) / 86400000);
-  const t = hhmm(d, state.island.clock_24h);
-  if (days === 0) return `Hari ini ${t}`;
-  if (days === 1) return `Besok ${t}`;
-  return `${d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })} ${t}`;
+function applyTheme() {
+  const dark = theme === 'dark' || (theme === 'system' && !!window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 }
-// Green = nothing active, orange = active tasks, red = overdue. Notifications are a separate (blue) badge.
-const dotKind = () => (state.overdueTasks > 0 ? 'bad' : state.activeTasks > 0 ? 'warn' : '');
-const AV_COLORS = ['#7A9CD4', '#8ECFA8', '#D09080', '#A898D8', '#C8A878'];
-const avColor = (i: string) => AV_COLORS[[...i].reduce((a, c) => a + c.charCodeAt(0), 0) % AV_COLORS.length];
+window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (theme === 'system') applyTheme(); });
 
-// ---------- compact ----------
-const isBubble = () => state.island.display_mode === 'bubble';
-
-// Floating Bubble (PRD FR-031): a round button with the clock, a status dot and the notification count.
-function bubbleRow(): HTMLElement {
-  const { locked, offline, unread, island: i } = state;
-  const row = h('div', 'row bmrow');
-  if (locked) { row.append(svg(ICON.lock, 20, 'lock')); return row; }
-  if (i.show_clock) row.append(clockEl()); else row.append(svg(ICON.clock, 22));
-  row.append(h('span', `dot bmdot ${offline ? 'ring' : dotKind()}`.trim()));
-  if (unread > 0) row.append(h('span', 'notif', unread > 99 ? '99+' : String(unread)));
+// ---------- status pills (design: "Keadaan island") ----------
+const PILL_ICON: Record<PillSpec['icon'], string> = {
+  clock: I.clock, alert: I.alert, send: I.send, refresh: I.refresh, check: I.check, clip: I.clip, checkCircle: I.checkCircle, bell: I.bell,
+};
+function pillRow(p: PillSpec): HTMLElement {
+  const row = h('div', 'prow pop');
+  const c = h('span', `chipic ${p.tone}`); c.append(ic(PILL_ICON[p.icon], 17));
+  const tx = h('div', 'ptx'); tx.append(h('span', 'ptxt', p.title), h('span', 'pcap', p.caption));
+  row.append(c, tx);
+  if (p.action) row.append(btn(`pbtn ${p.action.style === 'gray' ? '' : p.action.style}`.trim(), 'pill', p.action.label));
+  // Overdue / revision stay until closed (design: "tetap sampai ditutup"); pills without action are closable too.
+  if (!p.action || p.persist) { const x = btn('xbtn', 'pillx', undefined, 'Tutup'); x.append(ic(I.close, 14)); row.append(x); }
   return row;
 }
-
-// Short alert pill (like Ripple's quick alerts): a new notification or a newly overdue task.
-function alertRow(): HTMLElement {
-  const row = h('div', 'row');
-  row.append(h('span', `dot ${alertMsg!.kind === 'bad' ? 'bad' : ''}`.trim()), h('span', 'seg', alertMsg!.text));
-  return row;
+function armPill() {
+  window.clearTimeout(pillTimer);
+  const p = pills[0];
+  if (!p || p.persist || upl.running || upl.failed) return;
+  pillTimer = window.setTimeout(() => { if (pointerInside) { armPill(); return; } dismissPill(); }, PILL_AUTO_MS);
 }
-function raiseAlert(text: string, kind: 'bad' | 'info') {
-  if (centerOpen || state.locked || isBubble()) return;
-  alertMsg = { text, kind };
-  window.clearTimeout(alertTimer);
-  alertTimer = window.setTimeout(() => { alertMsg = null; render(); }, 5000);
+function addPill(p: PillSpec) {
+  if (state.locked || isBubble()) return;
+  if (centerOpen && !p.persist) return; // the center already shows what happened
+  pills = [p, ...pills.filter((x) => x.id !== p.id)].slice(0, 6);
+  armPill(); render();
+}
+function dismissPill() {
+  pills.shift(); window.clearTimeout(pillTimer); armPill(); render();
+}
+const note = (title: string, caption: string, tone: PillSpec['tone'] = 'red') =>
+  addPill({ id: `note:${Date.now()}`, kind: 'generic', tone, icon: tone === 'red' ? 'alert' : 'check', title, caption, persist: false });
+
+function runPillAction() {
+  const p = pills[0]; if (!p?.action) return;
+  const to = p.action.to; const id = p.taskId;
+  dismissPill();
+  if (to === 'notifications') { invoke('panel_open', { view: 'notifications' }).catch(() => {}); return; }
+  openCenter();
+  if (id) center.openTask(id);
 }
 
-function compactRow(): HTMLElement {
-  if (isBubble()) return bubbleRow();
-  const { island: i, locked, offline, unread, activeTasks: act, overdueTasks: od } = state;
-  const row = h('div', 'row');
-  if (locked) { row.append(svg(ICON.lock, 15, 'lock')); row.append(i.show_clock ? clockEl() : h('span', 'muted', 'Terkunci')); return row; }
-  if (i.show_clock) { row.append(svg(ICON.clock, 19), h('span', 'sep'), clockEl()); }
-  const auto = i.behavior === 'auto';
-  if (i.show_task_indicator) {
-    row.append(h('span', `dot ${dotKind()}`.trim()));
-    if (auto && act > 0) row.append(h('span', 'seg', `${act} task`));
-    if (auto && od > 0) row.append(h('span', 'seg bad', `${od} terlambat`));
+// ---------- events derived from state / notifications ----------
+async function checkNotifs() {
+  try {
+    const r = await ipc.api<{ items: Notif[] }>('GET', '/api/desktop/notifications?unread=1&limit=10');
+    const fresh = r.items.filter((n) => !seenNotifs.has(n.id));
+    r.items.forEach((n) => seenNotifs.add(n.id));
+    if (!notifsSeeded) { notifsSeeded = true; return; }
+    fresh.slice(0, 3).reverse().forEach((n) => addPill(notifPill(n, isLeader())));
+  } catch { /* offline: the counter badge still shows the number */ }
+}
+async function onOverdueUp(count: number) {
+  let first: { id: string; title: string } | null = null;
+  try {
+    const r = await api.tasks('mine', ACTIVE, 50);
+    first = r.items.filter((t) => t.overdue).sort((a, b) => (a.due_at ?? '').localeCompare(b.due_at ?? ''))[0] ?? null;
+  } catch { /* generic caption */ }
+  addPill(overduePill(count, first));
+}
+async function checkDeadline() {
+  if (state.locked || state.phase !== 'ready' || !state.nextDue || alertedDue === state.nextDue) return;
+  const min = minutesUntil(state.nextDue);
+  if (min === null || min < 0 || min > DEADLINE_SOON_MIN) return;
+  alertedDue = state.nextDue;
+  try {
+    const r = await api.tasks('mine', ACTIVE, 50);
+    const t = r.items.filter((x) => !x.overdue && x.due_at === state.nextDue)[0] ?? r.items.filter((x) => !x.overdue && x.due_at).sort((a, b) => a.due_at!.localeCompare(b.due_at!))[0];
+    const p = t ? deadlinePill(t) : null;
+    if (p) addPill(p);
+  } catch { /* skip */ }
+}
+
+// ---------- compact views ----------
+function idleRow(): HTMLElement {
+  const row = h('div', 'prow');
+  const c = h('span', 'chipic dark');
+  if (state.locked) {
+    c.append(ic(I.lock, 16));
+    const tx = h('div', 'ptx'); tx.append(h('span', 'ptxt', 'Workspace terkunci'), h('span', 'pcap', 'Klik untuk membuka kunci'));
+    row.append(c, tx, ic(I.chevDown, 18, 'chev')); return row;
   }
-  if (unread > 0) row.append(i.show_notification_count && auto ? h('span', 'notif', unread > 99 ? '99+' : String(unread)) : h('span', 'notif bare'));
-  if (offline) row.append(h('span', 'dot ring'));
-  if (!i.show_clock && row.childElementCount === 0) row.append(h('span', 'muted', 'Workspace'));
+  c.append(ic(I.list, 16));
+  const t = idleText({ active: state.activeTasks, overdue: state.overdueTasks, inReview: state.inReview, revision: state.revision, offline: state.offline });
+  const tx = h('div', 'ptx'); const cap = h('span', 'pcap');
+  t.parts.forEach((p, i) => { if (i) cap.append(' • '); if (p.bad) cap.append(h('b', '', p.text)); else cap.append(p.text); });
+  tx.append(h('span', 'ptxt', t.title), cap);
+  row.append(c, tx, ic(I.chevDown, 18, 'chev'));
+  return row;
+}
+function uploadRow(): HTMLElement {
+  const row = h('div', 'prow pop');
+  const c = h('span', 'chipic green'); c.append(ic(I.upload, 17));
+  const u = h('div', 'upl'); u.append(h('span', 'ptxt', upl.label));
+  const bar = h('div', 'bar'); const i = h('i'); i.style.width = `${upl.pct}%`; bar.append(i); u.append(bar);
+  row.append(c, u, h('span', 'pct', `${upl.pct}%`));
+  return row;
+}
+function errorRow(): HTMLElement {
+  const row = h('div', 'prow pop');
+  const c = h('span', 'chipic red'); c.append(ic(I.alert, 17));
+  const tx = h('div', 'ptx'); tx.append(h('span', 'ptxt', 'Gagal mengunggah'), h('span', 'pcap', upl.failText || 'Coba lagi'));
+  row.append(c, tx, btn('retry', 'retry', 'Retry'));
+  const x = btn('xbtn', 'uplx', undefined, 'Tutup'); x.append(ic(I.close, 14)); row.append(x);
   return row;
 }
 
-// ---------- expanded ----------
-function expandedView(): HTMLElement {
+// ---------- hover preview (Dashboard · Task · Notifikasi) ----------
+function loadPeek() {
+  if (state.locked || state.phase !== 'ready') return;
+  const tasksNeeded = peekTab === 'task' && !peekTasksLoading && Date.now() - peekTasksAt > STALE_MS;
+  if (tasksNeeded) {
+    peekTasksLoading = true;
+    api.tasks('mine', ACTIVE, 12).then((r) => { peekTasks = r.items; peekTasksAt = Date.now(); }).catch(() => { peekTasks = peekTasks ?? []; })
+      .finally(() => { peekTasksLoading = false; if (!centerOpen) render(); });
+  }
+  const notifNeeded = peekTab === 'notif' && !peekNotifsLoading && Date.now() - peekNotifsAt > STALE_MS;
+  if (notifNeeded) {
+    peekNotifsLoading = true;
+    ipc.api<{ items: Notif[] }>('GET', '/api/desktop/notifications?limit=6').then((r) => { peekNotifs = r.items; peekNotifsAt = Date.now(); }).catch(() => { peekNotifs = peekNotifs ?? []; })
+      .finally(() => { peekNotifsLoading = false; if (!centerOpen) render(); });
+  }
+}
+const byUrgency = (a: TaskSummary, b: TaskSummary) => Number(b.overdue) - Number(a.overdue) || (a.due_at ?? '9999').localeCompare(b.due_at ?? '9999');
+
+function peekView(): HTMLElement {
   const { locked, offline, unread, nextDue, activeTasks: act, overdueTasks: od, inReview, revision, people, peopleMore } = state;
   const x = h('div', 'xp');
 
   const left = h('div', 'xl');
-  left.append(locked ? svg(ICON.lock, 20, 'lock') : svg(ICON.clock, 24), clockEl(), h('span', 'date', dateText()));
-  if (offline) left.append(h('span', 'pill', 'Offline'));
+  left.append(ic(locked ? I.lock : I.clock, 20), clockEl(), h('span', 'date', dateText()));
+  if (!locked) left.append(h('span', `pill${offline ? ' off' : ''}`, offline ? 'Offline' : 'Online'));
 
   const mid = h('div', 'xm');
   if (locked) {
-    const t = h('div', 'title'); t.append(svg(ICON.lock, 18, 'lock'), h('span', '', 'Terkunci'));
+    const t = h('div', 'title'); t.append(ic(I.lock, 18), h('span', '', 'Terkunci'));
     mid.append(t, h('div', 'sub', 'Klik untuk membuka kunci Workspace'));
   } else {
-    const chips = h('div', 'chips');
-    const chip = (act_: string, label: string, n = 0) => { const b = h('button', 'chip'); b.type = 'button'; b.dataset.act = act_; b.append(h('span', '', label)); if (n > 0) b.append(h('span', 'n', n > 99 ? '99+' : String(n))); return b; };
-    chips.append(chip('home', 'Dashboard'), chip('tasks', 'Task'), chip('notifications', 'Notifikasi', unread));
-    const title = h('div', 'title'); title.append(h('span', `dot ${dotKind()}`.trim()), h('span', '', act > 0 ? `${act} Task Aktif` : 'Tidak ada task aktif'));
-    const parts = [od > 0 ? `${od} Terlambat` : '', inReview > 0 ? `${inReview} Review` : '', revision > 0 ? `${revision} Revisi` : ''].filter(Boolean);
-    mid.append(chips, title, h('div', 'sub', parts.length ? parts.join(' • ') : act > 0 ? 'Semua sesuai jadwal' : 'Semua beres'));
-    if (people.length > 0 || nextDue) {
-      const row = h('div', 'people'); const stack = h('div', 'stack');
-      if (people.length > 0) {
-        stack.append(h('span', 'teamic')); stack.firstElementChild?.append(svg(ICON.people, 15));
+    const chips = h('div', 'chips'); chips.setAttribute('role', 'tablist');
+    const chip = (t: PeekTab, label: string, n = 0) => {
+      const b = btn(`chip${peekTab === t ? ' on' : ''}`, `tab:${t}`); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(peekTab === t));
+      b.append(h('span', '', label)); if (n > 0) b.append(h('span', 'n', n > 99 ? '99+' : String(n))); return b;
+    };
+    chips.append(chip('dashboard', 'Dashboard'), chip('task', 'Task'), chip('notif', 'Notifikasi', unread));
+    mid.append(chips);
+    if (peekTab === 'dashboard') {
+      const dot = od > 0 ? 'bad' : act > 0 ? '' : 'warn';
+      const title = h('div', 'title'); title.append(h('span', `dot ${dot}`.trim()), h('span', '', act > 0 ? `${act} Task Aktif` : 'Tidak ada task aktif'));
+      const sub = h('div', 'sub');
+      const parts: (string | HTMLElement)[] = [];
+      if (od > 0) parts.push(h('span', 'bad', `${od} Terlambat`));
+      if (inReview > 0) parts.push(`${inReview} Direview`);
+      if (revision > 0) parts.push(`${revision} Revisi`);
+      if (!parts.length) parts.push(act > 0 ? 'Semua sesuai jadwal' : 'Semua beres');
+      parts.forEach((p, i) => { if (i) sub.append(' • '); sub.append(p); });
+      mid.append(title, sub);
+      if (people.length > 0 || nextDue) {
+        const row = h('div', 'people'); const stack = h('div', 'stack');
         people.forEach((p) => { const a = h('span', 'av', p); a.style.background = avColor(p); stack.append(a); });
         if (peopleMore > 0) stack.append(h('span', 'avmore', `+${peopleMore}`));
+        const due = h('span', 'due'); if (nextDue) { const m = minutesUntil(nextDue); due.append('Deadline ', h('b', '', m !== null && m >= 0 && m < 60 * 24 ? hhmm(new Date(nextDue), state.island.clock_24h) : new Date(nextDue).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }))); }
+        row.append(stack, due); mid.append(row);
       }
-      const due = h('span', 'due'); if (nextDue) { due.append('Deadline ', h('b', '', fmtDue(nextDue))); }
-      row.append(stack, due); mid.append(row);
+    } else if (peekTab === 'task') {
+      const rows = h('div', 'rows');
+      if (peekTasks === null) rows.append(h('div', 'rempty', 'Memuat tugas…'));
+      else if (peekTasks.length === 0) rows.append(h('div', 'rempty', 'Tidak ada task aktif.'));
+      else peekTasks.slice().sort(byUrgency).slice(0, 3).forEach((t) => {
+        const b = taskBadge(t);
+        const r = btn('rrow', `row:${t.id}`); r.append(h('span', `rd ${b.tone}`.trim()), h('span', 'rt', t.title), h('span', `rbadge ${b.tone}`.trim(), b.text));
+        rows.append(r);
+      });
+      mid.append(rows);
+    } else {
+      const rows = h('div', 'rows');
+      if (peekNotifs === null) rows.append(h('div', 'rempty', 'Memuat notifikasi…'));
+      else if (peekNotifs.length === 0) rows.append(h('div', 'rempty', 'Belum ada notifikasi.'));
+      else peekNotifs.slice(0, 3).forEach((n) => {
+        const r = btn('rrow', 'notifs'); r.append(h('span', `rd ${n.read_at ? '' : 'info'}`.trim()), h('span', 'rt', n.title), h('span', 'rbadge', relTime(n.created_at)));
+        rows.append(r);
+      });
+      mid.append(rows);
     }
   }
 
   const right = h('div', locked ? 'xr locked' : 'xr');
-  const open = h('button', 'openbtn'); open.type = 'button'; open.dataset.act = 'open'; open.title = 'Buka Aplikasi'; open.setAttribute('aria-label', 'Buka Aplikasi'); open.append(svg(ICON.arrow, 16));
-  const zone = h('button', `drop${dragging ? ' over' : ''}${dropMsg ? ` ${dropMsg.kind}` : ''}`); zone.type = 'button'; zone.dataset.act = 'pick';
-  zone.setAttribute('aria-label', 'Lampirkan file: seret file ke sini atau klik untuk memilih');
-  zone.append(svg(ICON.drop, 22));
-  zone.append(h('span', '', dropMsg ? dropMsg.text : dragging ? 'Lepas untuk melampirkan' : 'Seret file ke sini'));
-  if (!dropMsg && !dragging) zone.append(h('span', 'muted', 'atau klik · tempel link'));
+  const open = btn('openbtn', 'open', undefined, 'Buka Aplikasi'); open.title = 'Buka Aplikasi'; open.append(ic(I.arrowUR, 16));
+  const zone = btn(`drop${dragging ? ' over' : ''}`, 'pick', undefined, 'Lampirkan file: seret file ke sini, klik untuk memilih, atau tempel link');
+  zone.append(ic(I.upload, 22), h('span', '', dragging ? 'Lepas untuk mengirim' : 'Seret file ke sini'));
+  if (!dragging) zone.append(h('span', 'muted', 'atau klik • tempel link'));
   right.append(open, zone);
 
-  x.append(left, h('span', 'sep'), mid, h('span', 'sep'), right);
+  x.append(left, h('span', 'vline'), mid, h('span', 'vline'), right);
   return x;
 }
 
-// ---------- task center (PRD v2: expanded island with 3 tabs) ----------
+// ---------- floating bubble + quick menu ----------
+const media = createMedia(() => render());
+const NOTE_KEY = 'ws-island-note';
+const readNote = () => { try { return localStorage.getItem(NOTE_KEY) ?? ''; } catch { return ''; } };
+const saveNote = (v: string) => { try { localStorage.setItem(NOTE_KEY, v); } catch { /* private mode: note stays in the field only */ } };
+
+function tile(inner: string, filled: boolean, badge = 0): HTMLElement {
+  const t = h('span', 'tile'); t.append(filled ? svgIcon(inner, 26, '', 0) : svgIcon(inner, 24));
+  if (badge > 0) t.append(h('span', 'qb', badge > 99 ? '99+' : String(badge)));
+  return t;
+}
+function qi(act: string, label: string, t: HTMLElement): HTMLElement {
+  const b = btn('qi', act); b.append(t, h('span', 'lbl', label)); return b;
+}
+function qmView(): HTMLElement {
+  const wrap = h('div', 'qmwrap');
+  const box = h('div', 'qm'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Menu cepat');
+  const close = btn('qmclose', 'qmclose', undefined, 'Tutup menu'); close.append(ic(I.close, 14));
+  const head = (title: string) => {
+    const hd = h('div', 'qhead'); const back = btn('qback', 'qmback', undefined, 'Kembali'); back.append(ic(I.chevLeft, 16)); hd.append(back, h('span', '', title)); return hd;
+  };
+  if (qm === 'menu') {
+    const g = h('div', 'qgrid');
+    g.append(
+      qi('qm:tasks', 'Tugas Saya', tile(I.checkCircle, false, state.activeTasks)),
+      qi('qm:calendar', 'Kalender', tile(I.calendar, false)),
+      qi('qm:notifs', 'Notifikasi', tile(I.bell, false, state.unread)),
+      qi('qm:files', 'Files', tile(fill.files, true)),
+      qi('qm:settings', 'Pengaturan', tile(I.swap, false)),
+      qi('qm:more', 'Lainnya', tile(fill.dots, true)),
+    );
+    // per-tile accent colours from the sheet
+    const tiles = g.querySelectorAll<HTMLElement>('.tile');
+    const col = ['var(--brand-600)', 'var(--info)', 'var(--warn)', '', 'var(--ink-2)', 'var(--ink-2)'];
+    tiles.forEach((t, i) => { if (col[i]) t.style.color = col[i]!; });
+    box.append(g);
+  } else if (qm === 'more') {
+    const g = h('div', 'qgrid');
+    g.append(qi('qm:media', 'Media', tile(fill.media, true)), qi('qm:notes', 'Notes', tile(fill.notes, true)), qi('qm:tools', 'Quick Tools', tile(fill.tools, true)));
+    box.append(head('Lainnya'), g);
+  } else if (qm === 'notes') {
+    const ta = h('textarea', 'qnote'); ta.placeholder = 'Catatan cepat…'; ta.value = readNote(); ta.setAttribute('aria-label', 'Catatan cepat'); ta.maxLength = 4000;
+    ta.addEventListener('input', () => saveNote(ta.value));
+    const msg = h('div', 'qmsg', 'Tersimpan otomatis di komputer ini.');
+    const sub = h('div', 'qsub'); sub.append(head('Notes'), ta, msg); box.append(sub);
+    window.setTimeout(() => { invoke('island_focus').catch(() => {}); ta.focus(); }, 60);
+  } else if (qm === 'tools') {
+    const sub = h('div', 'qsub'); sub.append(head('Quick Tools'));
+    const row = (act: string, icon: string, text: string, cls = '') => { const b = btn(`qrow ${cls}`.trim(), act); b.append(ic(icon, 18), h('span', '', text)); return b; };
+    sub.append(row('qm:newtask', I.newTask, 'Tugas baru'), row('qm:openapp', I.app, 'Buka Aplikasi'), row('qm:lock', I.lock, 'Kunci Workspace'), row('qm:hide', I.eyeOff, 'Sembunyikan bubble', 'danger'));
+    box.append(sub);
+  }
+  wrap.append(box, close);
+  return wrap;
+}
+function miniPlayer(): HTMLElement {
+  const mp = h('div', `mp${media.playing ? ' playing' : ''}`);
+  mp.append(h('span', 'art'));
+  const t = h('div', 'mpt'); t.append(h('b', '', media.title()), h('span', '', media.subtitle()));
+  const c = h('div', 'mpc');
+  const prev = btn('skip', 'mp:prev', undefined, 'Sebelumnya'); prev.append(svgIcon(fill.prev, 16, '', 0));
+  const play = btn('play', 'mp:toggle', undefined, media.playing ? 'Jeda' : 'Putar'); play.append(svgIcon(media.playing ? fill.pause : fill.play, 18, '', 0));
+  const next = btn('skip', 'mp:next', undefined, 'Berikutnya'); next.append(svgIcon(fill.next, 16, '', 0));
+  c.append(prev, play, next);
+  const x = h('div', 'mpx'); const stop = btn('', 'mp:stop', undefined, 'Hentikan pemutar'); stop.append(ic(I.close, 11)); x.append(stop);
+  mp.append(t, c, x);
+  return mp;
+}
+function orbRow(): HTMLElement {
+  const row = h('div', 'bbrow');
+  if (qm === 'closed') {
+    const orb = btn('orb', 'orb', undefined, `Buka menu cepat${state.unread ? `, ${state.unread} notifikasi belum dibaca` : ''}`);
+    orb.append(state.locked ? svgIcon(I.lock, 26) : svgIcon(fill.grid, 28, '', 0));
+    const dot = state.offline ? 'off' : state.overdueTasks > 0 ? 'bad' : state.activeTasks > 0 ? 'warn' : '';
+    orb.append(h('span', `sdot ${dot}`.trim()));
+    if (state.unread > 0 && !state.locked) orb.append(h('span', 'ubadge', state.unread > 99 ? '99+' : String(state.unread)));
+    row.append(orb);
+    if (media.active) row.append(miniPlayer());
+  } else row.append(qmView());
+  return row;
+}
+
+// ---------- task center ----------
 const center = createCenter({
   close: () => closeCenter(),
   openApp: (view, id) => { invoke('panel_open', { view, id }).catch(() => {}); closeCenter(); },
@@ -164,10 +360,13 @@ const center = createCenter({
   clockText: () => clockText(),
   unread: () => state.unread,
   resize: () => { if (centerOpen) render(); },
+  upload: (s) => { upl = s; if (!centerOpen) { armPill(); render(); } },
+  sent: (i) => { if (centerOpen) return; addPill(sentPill(i.title, i.caption, i.taskId)); },
 });
 function openCenter() {
   if (state.locked) { invoke('bubble_toggle').catch(() => {}); return; } // locked: bring up the unlock screen
-  centerOpen = true; hover = false; pinned = false;
+  centerOpen = true; hover = false; pinned = false; qm = 'closed';
+  window.clearTimeout(pillTimer);
   if (!el.contains(center.root)) el.replaceChildren(center.root);
   center.show();
   invoke('island_focus').catch(() => {});
@@ -176,10 +375,9 @@ function closeCenter() {
   if (!centerOpen) return;
   centerOpen = false; focused = false; window.clearTimeout(collapseTimer);
   (document.activeElement as HTMLElement | null)?.blur?.();
-  center.hide(); render();
+  center.hide(); armPill(); render();
 }
-// Auto-collapse (FR-008/FR-035): only while the pointer is away. Never while a drag, upload, save, dialog,
-// or a file-drop screen is active (the user may be fetching a file from another window).
+// Auto-collapse (FR-008/FR-035): only while the pointer is away; never during a drag, upload, save or dialog.
 function armCollapse() {
   window.clearTimeout(collapseTimer);
   if (!centerOpen || !state.island.auto_collapse || pointerInside) return;
@@ -192,9 +390,17 @@ function armCollapse() {
 }
 
 // ---------- layout / animation ----------
-// The hover preview has a fixed width: measuring a grid with max-content gave a too-narrow capsule in WebKitGTK.
-const PEEK_W = 584 + 22 + 20 + 3;
 const isOpen = () => !isBubble() && (dragging || (state.island.expand_on_hover && hover) || pinned || focused);
+function currentView(): View {
+  if (centerOpen && !state.locked) return 'center';
+  if (isBubble()) return 'orb';
+  if (state.locked) return isOpen() ? 'peek' : 'idle';
+  if (upl.running) return 'upload';
+  if (upl.failed) return 'error';
+  if (pills.length) return 'pill';
+  return isOpen() ? 'peek' : 'idle';
+}
+const VIEW_CLASS: Record<View, string> = { center: 's-center', peek: 's-peek', upload: 's-upload', error: 's-error', pill: 's-msg', idle: 's-idle', orb: 'bare' };
 
 function measure(fixedW?: number): { w: number; h: number } {
   const cw = el.style.width; const ch = el.style.height; // restore the declared target, not a mid-transition computed value
@@ -205,47 +411,41 @@ function measure(fixedW?: number): { w: number; h: number } {
   el.style.width = cw; el.style.height = ch; void el.offsetWidth; el.style.transition = t;
   return out;
 }
-
 function centerBox(): { w: number; h: number } {
   const c = state.island;
   const maxW = Math.max(360, window.screen.availWidth - 48 - PAD_W);
-  const maxH = Math.max(320, window.screen.availHeight - 80 - PAD_H);
-  // Width/height follow the open screen (per-tab sizes), capped by the user's size settings and the monitor.
+  const maxH = Math.max(320, window.screen.availHeight - 80 - padH('center'));
   const t = center.size(Math.min(c.expanded_width, maxW), Math.min(c.expanded_height, maxH));
   // Hysteresis: ignore tiny subpixel/jitter height changes while content loads, so the capsule doesn't twitch.
-  if (lastMode === 'center' && t.w === curW && Math.abs(t.h - curH) < 12) return { w: curW, h: curH };
+  if (lastView === 'center' && t.w === curW && Math.abs(t.h - curH) < 12) return { w: curW, h: curH };
   return t;
 }
 
 function render() {
-  const mode: 'center' | 'peek' | 'compact' = centerOpen && !state.locked ? 'center' : isOpen() ? 'peek' : 'compact';
-  const alerting = mode === 'compact' && !isBubble() && !!alertMsg && !state.locked;
-  el.classList.toggle('stealth', state.island.stealth && mode === 'compact' && !alerting && !state.locked);
-  el.classList.toggle('al-bad', alerting && alertMsg!.kind === 'bad');
-  el.classList.toggle('al-info', alerting && alertMsg!.kind === 'info');
-  el.classList.toggle('od', mode !== 'center' && state.overdueTasks > 0 && !state.locked);
-  el.classList.toggle('open', mode === 'peek');
-  el.classList.toggle('center', mode === 'center');
-  el.classList.toggle('bm', mode === 'compact' && isBubble());
+  const v = currentView();
+  if (v !== 'idle' && v !== 'peek') focused = false;
+  el.className = VIEW_CLASS[v];
+  el.classList.toggle('od', v === 'idle' && state.overdueTasks > 0 && !state.locked);
+  el.classList.toggle('stealth', state.island.stealth && v === 'idle' && !state.locked);
   el.classList.toggle('noanim', !animated());
+  document.body.classList.toggle('bubble-mode', v === 'orb');
   el.style.setProperty('--op', String(Math.min(1, Math.max(0.4, state.island.opacity))));
+  if (v === 'peek') loadPeek();
   rendering = true;
-  if (mode === 'center') { if (!el.contains(center.root)) el.replaceChildren(center.root); center.refreshChrome(); }
-  else el.replaceChildren(mode === 'peek' ? expandedView() : alerting ? alertRow() : compactRow());
+  if (v === 'center') { if (!el.contains(center.root)) el.replaceChildren(center.root); center.refreshChrome(); }
+  else el.replaceChildren(v === 'peek' ? peekView() : v === 'upload' ? uploadRow() : v === 'error' ? errorRow() : v === 'pill' ? pillRow(pills[0]!) : v === 'orb' ? orbRow() : idleRow());
   queueMicrotask(() => { rendering = false; });
-  const { w, h: hh } = mode === 'center' ? centerBox() : mode === 'peek' ? measure(PEEK_W) : measure();
-  const tW = w + PAD_W; const tH = hh + PAD_H;
-  if (lastMode === mode && w === curW && hh === curH && winW === tW && winH === tH) { announce(mode === 'center'); return; }
-  lastMode = mode;
+  const { w, h: hh } = v === 'center' ? centerBox() : v === 'peek' ? measure(PEEK_W) : measure();
+  const tW = w + PAD_W; const tH = hh + padH(v);
+  if (lastView === v && w === curW && hh === curH && winW === tW && winH === tH) { announce(v); return; }
+  lastView = v;
   const tk = ++token;
   window.clearTimeout(shrinkTimer);
   const needW = Math.max(winW, tW); const needH = Math.max(winH, tH);
-  const setBox = () => { el.style.width = `${w}px`; el.style.height = `${hh}px`; };
+  const setBox = () => { el.style.width = v === 'orb' ? '' : `${w}px`; el.style.height = v === 'orb' ? '' : `${hh}px`; };
   const resizeWin = (rw: number, rh: number) =>
     invoke<{ width?: number; height?: number }>('island_resize', { width: rw, height: rh })
-      .then((res) => {
-        if (tk === token && res?.width && res?.height) { winW = res.width; winH = res.height; }
-      })
+      .then((res) => { if (tk === token && res?.width && res?.height) { winW = res.width; winH = res.height; } })
       .catch(() => {});
   // The window never shrinks before the capsule transition ends, so nothing is clipped mid-animation.
   const finish = () => {
@@ -253,64 +453,65 @@ function render() {
       if (tk !== token || (winW <= tW && winH <= tH)) return;
       winW = tW; winH = tH;
       void resizeWin(tW, tH);
-    }, animated() ? 460 : 30);
+    }, animated() ? 340 : 30);
   };
   if (needW > winW || needH > winH || winW === 0) {
     winW = needW; winH = needH;
-    void resizeWin(needW, needH).finally(() => {
-      if (tk === token) requestAnimationFrame(() => { setBox(); finish(); });
-    });
+    void resizeWin(needW, needH).finally(() => { if (tk === token) requestAnimationFrame(() => { setBox(); finish(); }); });
   } else { setBox(); finish(); }
   curW = w; curH = hh;
-  announce(mode === 'center');
+  announce(v);
 }
 
-function announce(inCenter: boolean) {
+function announce(v: View) {
   const { activeTasks: a, overdueTasks: o, unread, locked, offline } = state;
   const msg = locked ? 'Workspace terkunci' : `${a} task aktif, ${o} terlambat, ${unread} notifikasi baru${offline ? ', offline' : ''}`;
-  if (inCenter) { el.removeAttribute('title'); el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Pusat tugas Workspace'); }
-  else { el.removeAttribute('title'); el.setAttribute('role', 'button'); el.setAttribute('aria-label', `Perbesar island. ${msg}`); }
+  el.removeAttribute('title');
+  if (v === 'center') { el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Pusat tugas Workspace'); }
+  else if (v === 'idle') { el.setAttribute('role', 'button'); el.setAttribute('aria-label', `Perbesar island. ${msg}`); }
+  else if (v === 'orb') { el.removeAttribute('role'); el.setAttribute('aria-label', 'Floating bubble Workspace'); }
+  else { el.setAttribute('role', 'group'); el.setAttribute('aria-label', v === 'pill' ? `Status: ${pills[0]?.title ?? ''}. ${pills[0]?.caption ?? ''}` : 'Island Workspace'); }
   if (msg !== lastLive) { lastLive = msg; live.textContent = msg; }
 }
 
-// Only the clock text changes each minute: no relayout, no API call (PRD FR-06).
-function tickClock() {
+// Only the clock text changes each minute: no relayout. Deadline-soon is re-checked once a minute (no extra API call unless due).
+function tick() {
   const txt = clockText();
   el.querySelectorAll('.clk').forEach((n) => { if (n.textContent !== txt) n.textContent = txt; });
-  window.setTimeout(tickClock, 60000 - (Date.now() % 60000) + 50);
+  void checkDeadline();
+  window.setTimeout(tick, 60000 - (Date.now() % 60000) + 50);
 }
 
 const signature = () => JSON.stringify([centerOpen, state.activeTasks, state.overdueTasks, state.inReview, state.revision, state.unread, state.locked, state.offline, state.nextDue, state.lastUpdated, state.people, state.peopleMore, state.island]);
 function setState(s: Partial<S>) {
   const before = signature();
-  const prev = { unread: state.unread, overdue: state.overdueTasks, ready: state.phase === 'ready' };
+  const prev = { overdue: state.overdueTasks, unread: state.unread, ready: state.phase === 'ready' };
   state = { ...state, ...s, island: { ...state.island, ...(s.island ?? {}) } };
+  if (state.phase === 'ready' && !role) void ipc.getPhase().then((r) => { role = r.me?.role ?? null; }).catch(() => {});
+  if (state.phase !== 'ready') { role = null; notifsSeeded = false; seenNotifs.clear(); }
   if (prev.ready && !state.locked) {
-    if (state.overdueTasks > prev.overdue) raiseAlert(`${state.overdueTasks} tugas terlambat`, 'bad');
-    else if (state.unread > prev.unread) raiseAlert(`${state.unread} notifikasi baru`, 'info');
-  }
-  if (state.locked && centerOpen) { centerOpen = false; center.hide(); }
+    if (state.overdueTasks > prev.overdue) void onOverdueUp(state.overdueTasks);
+    if (state.unread > prev.unread) void checkNotifs();
+    void checkDeadline();
+  } else if (state.phase === 'ready' && !prev.ready) { void checkNotifs(); void checkDeadline(); } // checkNotifs seeds the seen-set silently
+  if (state.locked) { if (centerOpen) { centerOpen = false; center.hide(); } pills = []; qm = 'closed'; }
   if (booted && signature() !== before) render();
 }
 
-// ---------- drop zone (files via native drag-drop, links via paste) ----------
-const errText = (e: unknown) => (typeof e === 'object' && e && 'message' in e ? String((e as { message: unknown }).message) : String(e)) || 'Gagal';
-function flash(text: string, kind: 'ok' | 'err') {
-  dropMsg = { text, kind }; render();
-  window.clearTimeout(dropTimer);
-  dropTimer = window.setTimeout(() => { dropMsg = null; render(); }, 3200);
-}
+// ---------- files / links dropped on the island ----------
 async function attach(paths: string[], link: string | null) {
   if (state.locked) { invoke('panel_open', {}).catch(() => {}); return; }
   try {
-    const r = await invoke<{ files: number; link: boolean; skipped: number }>('island_drop', { paths, link });
-    const bits = [r.files ? `${r.files} file` : '', r.link ? 'link' : ''].filter(Boolean).join(' + ');
-    flash(`${bits} siap — pilih task`, 'ok');
-  } catch (e) { flash(errText(e), 'err'); }
+    const r = paths.length ? await ipc.checkFiles(paths) : { files: [], skipped: 0 };
+    if (!r.files.length && !link) { note('Tidak ada file yang valid', r.skipped > 0 ? 'Tipe tidak didukung atau lebih dari 10 MB' : 'Coba file lain'); return; }
+    openCenter();
+    center.startSend(r.files, link);
+    if (r.skipped > 0) note(`${r.skipped} file dilewati`, 'Tipe tidak didukung atau lebih dari 10 MB');
+  } catch (e) { note('Gagal membaca file', errText(e)); }
 }
 async function pickFile() {
   if (state.locked) { invoke('panel_open', {}).catch(() => {}); return; }
-  try { const f = await invoke<{ path: string } | null>('pick_file'); if (f) await attach([f.path], null); } catch (e) { flash(errText(e), 'err'); }
+  try { const f = await ipc.pickFile(); if (f) await attach([f.path], null); } catch (e) { note('Gagal memilih file', errText(e)); }
 }
 listen<{ paths: string[] }>('tauri://drag-enter', () => { if (centerOpen) center.setDragOver(true); else { dragging = true; render(); } });
 listen('tauri://drag-leave', () => { if (centerOpen) center.setDragOver(false); else { dragging = false; render(); } });
@@ -320,8 +521,8 @@ listen<{ paths: string[] }>('tauri://drag-drop', (e) => {
   dragging = false; void attach(paths, null);
 });
 window.addEventListener('paste', (e) => {
-  // Inside the center a focused text field keeps its normal paste behaviour.
   if (centerOpen && (e.target as HTMLElement | null)?.closest?.('input,textarea,select')) return;
+  if ((e.target as HTMLElement | null)?.closest?.('.qnote')) return;
   const t = e.clipboardData?.getData('text/plain')?.trim() ?? '';
   if (/^https?:\/\/\S+$/i.test(t)) { e.preventDefault(); if (centerOpen) center.paste(t); else void attach([], t); }
 });
@@ -334,83 +535,102 @@ const setHover = (v: boolean) => {
 el.addEventListener('mouseenter', () => { pointerInside = true; window.clearTimeout(collapseTimer); setHover(true); });
 el.addEventListener('mouseleave', () => { pointerInside = false; armCollapse(); setHover(false); });
 // "Click outside" (FR-008): the island window lost focus. Skipped while something must stay open.
-window.addEventListener('blur', () => { if (centerOpen && !center.busy()) closeCenter(); });
-// focusin/focusout so tabbing from the capsule to its chips keeps it expanded; ignore the blur caused by our own re-render.
-el.addEventListener('focusin', () => { if (!focused) { focused = true; render(); } });
+window.addEventListener('blur', () => {
+  if (centerOpen && !center.busy()) closeCenter();
+  if (qm !== 'closed') { qm = 'closed'; render(); }
+});
+// Keyboard focus keeps the preview open (tabbing between chips); a mouse click's focus does not.
+el.addEventListener('focusin', (e) => { if (!focused && (e.target as HTMLElement).matches?.(':focus-visible') && currentView() === 'idle') { focused = true; render(); } });
 el.addEventListener('focusout', (e) => { if (!rendering && focused && !el.contains(e.relatedTarget as Node | null)) { focused = false; render(); } });
 el.addEventListener('contextmenu', (e) => {
   const t = e.target as HTMLElement;
-  if (centerOpen && t.closest('input,textarea')) return; // keep the native copy/paste menu in text fields
-  e.preventDefault(); if (centerOpen || isBubble()) return; pinned = !pinned; render();
+  if (t.closest('input,textarea')) return; // keep the native copy/paste menu in text fields
+  e.preventDefault();
+  if (centerOpen || isBubble() || pills.length) return;
+  pinned = !pinned; render();
 });
 
+function setQm(n: Qm) { qm = n; render(); }
 function doAct(a: string) {
   if (a === 'pick') void pickFile();
   else if (a === 'open') invoke('panel_open', {}).catch(() => {});
-  else invoke('panel_open', { view: a }).catch(() => {});
+  else if (a === 'notifs') invoke('panel_open', { view: 'notifications' }).catch(() => {});
+  else if (a.startsWith('tab:')) { peekTab = a.slice(4) as PeekTab; render(); }
+  else if (a.startsWith('row:')) { const id = a.slice(4); openCenter(); center.openTask(id); }
+  else if (a === 'pill') runPillAction();
+  else if (a === 'pillx') dismissPill();
+  else if (a === 'retry') { center.retryFailed(); }
+  else if (a === 'uplx') { center.clearUploads(); }
+  else if (a === 'orb') setQm('menu');
+  else if (a === 'qmclose') setQm('closed');
+  else if (a === 'qmback') setQm(qm === 'notes' || qm === 'tools' ? 'more' : 'menu');
+  else if (a === 'qm:more') setQm('more');
+  else if (a === 'qm:notes') setQm('notes');
+  else if (a === 'qm:tools') setQm('tools');
+  else if (a === 'qm:media') { void media.pick().then((ok) => { if (ok) setQm('closed'); }); }
+  else if (a === 'qm:tasks') { setQm('closed'); invoke('panel_open', { view: 'tasks' }).catch(() => {}); }
+  else if (a === 'qm:notifs') { setQm('closed'); invoke('panel_open', { view: 'notifications' }).catch(() => {}); }
+  else if (a === 'qm:settings') { setQm('closed'); invoke('panel_open', { view: 'settings' }).catch(() => {}); }
+  else if (a === 'qm:calendar') { setQm('closed'); ipc.openWeb('/calendar').catch(() => {}); }
+  else if (a === 'qm:files') { setQm('closed'); ipc.openWeb('/files').catch(() => {}); }
+  else if (a === 'qm:openapp') { setQm('closed'); invoke('panel_open', {}).catch(() => {}); }
+  else if (a === 'qm:newtask') { setQm('closed'); openCenter(); center.openNew(); }
+  else if (a === 'qm:lock') { setQm('closed'); ipc.lockNow().catch(() => {}); }
+  else if (a === 'qm:hide') { setQm('closed'); invoke('bubble_set_visible', { visible: false }).catch(() => {}); }
+  else if (a === 'mp:toggle') media.toggle();
+  else if (a === 'mp:next') media.next();
+  else if (a === 'mp:prev') media.prev();
+  else if (a === 'mp:stop') media.stop();
 }
-let down: { x: number; y: number } | null = null; let dragged = false; let downAct: string | null = null;
-el.addEventListener('mousedown', (e) => {
-  if (e.button !== 0) return;
+el.addEventListener('click', (e) => {
+  if (centerOpen) return;
   const tgt = e.target as HTMLElement;
-  if (centerOpen) { down = null; return; } // the center is plain UI; nothing here moves the window
-  down = { x: e.screenX, y: e.screenY }; dragged = false;
-  downAct = tgt.closest<HTMLElement>('[data-act]')?.dataset.act ?? null;
-});
-// The island is pinned at the top center: no window dragging. A press that wanders off is not a click.
-window.addEventListener('mousemove', (e) => {
-  if (!down || dragged || downAct) return;
-  if (Math.hypot(e.screenX - down.x, e.screenY - down.y) > 6) { dragged = true; down = null; }
-});
-window.addEventListener('mouseup', () => {
-  if (centerOpen) { down = null; downAct = null; return; }
-  // A plain click only enlarges the island; the main app opens through "Buka Aplikasi" (PRD FR-003/FR-004).
-  if (down && !dragged) { if (downAct) doAct(downAct); else openCenter(); }
-  down = null; downAct = null;
+  const act = tgt.closest<HTMLElement>('[data-act]')?.dataset.act;
+  if (act) { doAct(act); return; }
+  const v = currentView();
+  if (v === 'idle' || v === 'peek' || v === 'upload') openCenter();
 });
 el.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
-  if (centerOpen) { if (e.key === 'Escape') { e.preventDefault(); if (!center.back()) closeCenter(); } return; }
-  if ((e.key === 'Enter' || e.key === ' ') && t === el) { e.preventDefault(); openCenter(); }
-  else if ((e.key === 'Enter' || e.key === ' ') && t.dataset.act) { e.preventDefault(); doAct(t.dataset.act); }
-  if (e.key === 'Escape') { pinned = false; el.blur(); }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (centerOpen) { if (!center.back()) closeCenter(); return; }
+    if (qm === 'more' || qm === 'notes' || qm === 'tools') { setQm(qm === 'more' ? 'menu' : 'more'); return; }
+    if (qm !== 'closed') { setQm('closed'); return; }
+    if (pills.length) { dismissPill(); return; }
+    pinned = false; el.blur(); return;
+  }
+  if (centerOpen) return;
+  if ((e.key === 'Enter' || e.key === ' ') && t === el && currentView() === 'idle') { e.preventDefault(); openCenter(); }
 });
 reduceMotion?.addEventListener?.('change', () => render());
 
 // ---------- boot ----------
 listen<S>('bubble-state', (e) => setState(e.payload));
+listen<{ theme?: 'system' | 'light' | 'dark' }>('settings-changed', (e) => { if (e.payload?.theme) { theme = e.payload.theme; applyTheme(); } });
 listen<{ action: 'toggle' | 'expand' | 'collapse' | 'quick_create' }>('island-shortcut', (e) => {
   const act = e.payload?.action;
-  if (act === 'collapse') {
-    hover = false; pinned = false; focused = false;
-    closeCenter();
-    render();
-    return;
-  }
+  if (act === 'collapse') { hover = false; pinned = false; focused = false; qm = 'closed'; closeCenter(); render(); return; }
   if (state.locked) {
-    if (act === 'quick_create') raiseAlert('Workspace terkunci', 'bad');
-    else { pinned = act === 'expand' ? true : !pinned; }
-    render();
+    if (act === 'quick_create') note('Workspace terkunci', 'Buka kunci untuk membuat tugas');
+    else { pinned = act === 'expand' ? true : !pinned; render(); }
     return;
   }
-  if (act === 'toggle') {
-    if (centerOpen) closeCenter(); else openCenter();
-  } else if (act === 'expand') {
-    if (!centerOpen) openCenter();
-  } else if (act === 'quick_create') {
-    if (!centerOpen) openCenter();
-    center.openNew();
-  }
+  if (act === 'toggle') { if (centerOpen) closeCenter(); else openCenter(); }
+  else if (act === 'expand') { if (!centerOpen) openCenter(); }
+  else if (act === 'quick_create') { if (!centerOpen) openCenter(); center.openNew(); }
 });
 const fontsReady = Promise.race([
   document.fonts?.ready.catch(() => {}) ?? Promise.resolve(),
   new Promise<void>((r) => window.setTimeout(r, 600)),
 ]);
+applyTheme();
 Promise.all([
   invoke<S>('bubble_state').then((s) => setState(s)).catch(() => {}),
+  ipc.getSettings().then((s) => { theme = s.theme; applyTheme(); }).catch(() => {}),
   fontsReady,
 ]).finally(() => {
   booted = true;
   render();
 });
-window.setTimeout(tickClock, 60000 - (Date.now() % 60000) + 50);
+window.setTimeout(tick, 60000 - (Date.now() % 60000) + 50);

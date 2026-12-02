@@ -23,6 +23,9 @@ pub struct CmdError {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seconds: Option<u64>,
+    /// Wrong-PIN attempts left before the temporary lockout (only set by `security::on_failure`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<u32>,
 }
 impl CmdError {
     pub fn new(code: &str, message: impl Into<String>) -> Self {
@@ -30,6 +33,7 @@ impl CmdError {
             code: code.into(),
             message: message.into(),
             seconds: None,
+            remaining: None,
         }
     }
     pub fn internal(e: impl std::fmt::Display) -> Self {

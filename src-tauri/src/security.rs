@@ -88,13 +88,13 @@ fn on_failure(st: &AppState, what: &str) -> CmdError {
     if rem > 0 {
         locked_err(rem)
     } else {
-        CmdError::new(
+        let left = 5u32.saturating_sub(count);
+        let mut e = CmdError::new(
             "bad_password",
-            format!(
-                "{what} salah. Sisa percobaan sebelum dikunci: {}",
-                5 - count
-            ),
-        )
+            format!("{what} salah. Sisa percobaan sebelum dikunci: {left}"),
+        );
+        e.remaining = Some(left);
+        e
     }
 }
 

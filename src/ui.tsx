@@ -91,13 +91,46 @@ export function Header({ title, onBack, right }: { title: string; onBack?: () =>
   );
 }
 
-/** Numeric PIN field. `free` (unlock only) keeps any characters so a legacy password can still be typed. */
-export function PinInput({ id, value, onChange, autoComplete = 'off', autoFocus, disabled, free }: {
+/** Numeric PIN field: 6 boxes (8 when the user types more) driven by ONE hidden input, keyboard only.
+ *  `free` (unlock / "current PIN" only): a non-digit key or paste switches to a plain password field so a legacy
+ *  (non-numeric) password can still be typed. Visual spec: design sheet "PIN & Pilih Workspace — Desktop". */
+export function PinInput({ id, value, onChange, autoComplete = 'off', autoFocus, disabled, free, length = 6, error, label = 'PIN', inputRef, onEnter }: {
   id: string; value: string; onChange: (v: string) => void; autoComplete?: string; autoFocus?: boolean; disabled?: boolean; free?: boolean;
+  length?: number; error?: boolean; label?: string; inputRef?: React.RefObject<HTMLInputElement>; onEnter?: () => void;
 }) {
+  const [focus, setFocus] = useState(false);
+  const [legacy, setLegacy] = useState(false);
+  const own = useRef<HTMLInputElement>(null);
+  const ref = inputRef ?? own;
+  const key = (e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter' && onEnter) { e.preventDefault(); onEnter(); } };
+  if (legacy) {
+    return (
+      <div className="au-legacy">
+        <input id={id} type="password" className="input" autoFocus aria-label={`${label} (password lama)`} autoComplete={autoComplete} disabled={disabled}
+          value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={key} />
+        <button type="button" className="au-link" onClick={() => { setLegacy(false); onChange(''); }}>Kembali ke PIN angka</button>
+      </div>
+    );
+  }
+  const n = value.length > length ? PIN_MAX : length;
+  const active = focus && !disabled && value.length < n ? value.length : -1;
   return (
-    <input id={id} type="password" inputMode="numeric" className="input pin-input" placeholder="••••" autoComplete={autoComplete}
-      autoFocus={autoFocus} disabled={disabled} maxLength={free ? undefined : PIN_MAX} value={value}
-      onChange={(e) => onChange(free ? e.target.value : digitsOnly(e.target.value))} />
+    <div className={`au-pin${error ? ' err' : ''}${disabled ? ' off' : ''}`} style={{ ['--n' as string]: n }} onMouseDown={(e) => { e.preventDefault(); ref.current?.focus(); }}>
+      <div className="au-boxes" aria-hidden="true">
+        {Array.from({ length: n }, (_, i) => (
+          <span key={i} className={`au-box${i < value.length ? ' fill' : ''}${i === active ? ' on' : ''}`}>
+            {i < value.length ? <i className="au-dot" /> : i === active ? <i className="au-caret" /> : null}
+          </span>
+        ))}
+      </div>
+      <input id={id} ref={ref} type="password" inputMode="numeric" className="au-pin-input" aria-label={label} aria-invalid={error || undefined}
+        autoComplete={autoComplete} autoFocus={autoFocus} disabled={disabled} maxLength={free ? undefined : PIN_MAX} value={value}
+        onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} onKeyDown={key}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (free && /\D/.test(v)) { setLegacy(true); onChange(v); return; }
+          onChange(digitsOnly(v));
+        }} />
+    </div>
   );
 }

@@ -48,7 +48,12 @@ export type Settings = {
   shortcuts: { toggle: ShortcutCfg; quick_create: ShortcutCfg; lock: ShortcutCfg; open_app: ShortcutCfg; close_floating: ShortcutCfg };
   island: IslandSettings; window: WindowSettings;
 };
-export type AppError = { code: string; message: string; seconds?: number };
+export type AppError = { code: string; message: string; seconds?: number; remaining?: number };
+/** Last known identity (also while locked) for the lock screen user chip. */
+export type Profile = { display_name: string; email: string; workspace_name: string; role: Role };
+/** GET /api/desktop/workspaces item (see CONTRACT: optional endpoint; the picker is skipped when it is missing or has <= 1 item). */
+export type WorkspaceItem = { id: string; name: string; role: Role; member_count: number; stats?: { open: number; revision: number; unread: number } };
+export type WorkspaceList = { items: WorkspaceItem[]; current_id?: string };
 export type View = 'home' | 'tasks' | 'create' | 'notifications' | 'settings' | 'task';
 export type NavTarget = { view: View; id?: string };
 export type DiagItem = { name: string; status: 'ok' | 'warn' | 'fail'; detail: string };
@@ -61,7 +66,7 @@ export const DEFAULT_SHORTCUTS: Settings['shortcuts'] = {
 export function toErr(e: unknown): AppError {
   if (e && typeof e === 'object' && 'message' in e) {
     const o = e as Record<string, unknown>;
-    return { code: String(o.code ?? 'internal'), message: String(o.message), seconds: typeof o.seconds === 'number' ? o.seconds : undefined };
+    return { code: String(o.code ?? 'internal'), message: String(o.message), seconds: typeof o.seconds === 'number' ? o.seconds : undefined, remaining: typeof o.remaining === 'number' ? o.remaining : undefined };
   }
   return { code: 'internal', message: typeof e === 'string' ? e : 'Terjadi kesalahan tak terduga.' };
 }
@@ -73,7 +78,7 @@ export const errMsg = (e: unknown) => {
 const call = <T>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
 
 export const ipc = {
-  getPhase: () => call<{ phase: Phase; settings: Settings; lockout_seconds: number; me: Me | null }>('get_phase'),
+  getPhase: () => call<{ phase: Phase; settings: Settings; lockout_seconds: number; me: Me | null; profile: Profile | null }>('get_phase'),
   checkServer: (url: string) => call<{ ok: true }>('check_server', { url }),
   setupCreatePassword: (server_url: string, password: string) => call<{ recovery_code: string }>('setup_create_password', { serverUrl: server_url, server_url, password }),
   unlock: (password: string) => call<{ phase: Phase }>('unlock', { password }),
@@ -88,10 +93,14 @@ export const ipc = {
   wsLogout: () => call<object>('ws_logout'),
   api: <T = unknown>(method: string, path: string, body?: unknown) => call<T>('api_request', { method, path, body: body ?? null }),
   refreshMe: () => call<Me>('refresh_me'),
+  workspaces: () => call<WorkspaceList>('api_request', { method: 'GET', path: '/api/desktop/workspaces', body: null }),
+  selectWorkspace: (workspace_id: string) => call<object>('api_request', { method: 'POST', path: '/api/desktop/workspaces/select', body: { workspace_id } }),
   checkFiles: (paths: string[]) => call<{ files: { path: string; name: string; size: number }[]; skipped: number }>('check_files', { paths }),
   islandFocus: () => call<object>('island_focus'),
   pickFile: () => call<{ path: string; name: string; size: number } | null>('pick_file'),
   uploadFile: (task_id: string, path: string) => call<{ version_id: string; file_name: string }>('upload_file', { taskId: task_id, task_id, path }),
+  /** Island "Kirim ke Folder Drive": same upload pipeline, destination = Drive folder. */
+  uploadToDrive: (folder_id: string, path: string) => call<{ version_id?: string; file_name?: string }>('upload_file', { folderId: folder_id, folder_id, path }),
   openWeb: (path?: string) => call<object>('open_web', { path: path ?? null }),
   getSettings: () => call<Settings>('get_settings'),
   saveSettings: (patch: Partial<Omit<Settings, 'island' | 'window'>> & { island?: Partial<IslandSettings>; window?: { snap_enabled: boolean } }) => call<Settings>('save_settings', { patch }),
