@@ -1,69 +1,69 @@
-// Island data layer: PRD v2 status vocabulary on top of the existing backend statuses + API calls.
+// Island data layer. The web app (team-workspace) is the source of truth: same statuses, same rules, same endpoints.
 import { ipc, type Priority, type Status, type TaskDetail, type TaskSummary } from '../lib/ipc';
 
-export const ACTIVE = 'pending_approval,not_started,todo,in_progress,in_review,revision';
+export const ACTIVE = 'not_started,todo,in_progress,in_review,revision';
+export const DONE = 'completed,cancelled';
 
-/** PRD section 6 internal status names. The backend keeps its own names; this is the single mapping point. */
-export type PrdStatus = 'pending_approval' | 'assigned' | 'in_progress' | 'submitted' | 'in_review' | 'revision_requested' | 'completed' | 'cancelled';
-export function toPrd(s: Status): PrdStatus {
-  switch (s) {
-    case 'not_started':
-    case 'todo': return 'assigned';
-    case 'revision': return 'revision_requested';
-    default: return s;
-  }
-}
-
+// Labels follow the web app's status names (src/components/ui.tsx there), so both apps read the same.
 export const STATUS_TEXT: Record<Status, string> = {
-  pending_approval: 'Menunggu Persetujuan', not_started: 'Ditugaskan', todo: 'Ditugaskan', in_progress: 'Sedang Dikerjakan',
-  in_review: 'Menunggu Review', revision: 'Perlu Revisi', completed: 'Selesai', cancelled: 'Dibatalkan',
+  not_started: 'Belum mulai', todo: 'To do', in_progress: 'Dikerjakan', in_review: 'Direview', revision: 'Revisi', completed: 'Selesai', cancelled: 'Dibatalkan',
 };
 export const STATUS_MARK: Record<Status, string> = {
-  pending_approval: '⏳', not_started: '○', todo: '○', in_progress: '◐', in_review: '◔', revision: '↻', completed: '✓', cancelled: '✕',
+  not_started: '○', todo: '○', in_progress: '◐', in_review: '◔', revision: '↻', completed: '✓', cancelled: '✕',
 };
 export const PRIORITY_TEXT: Record<Priority, string> = { low: 'Rendah', medium: 'Sedang', high: 'Tinggi', urgent: 'Mendesak' };
 
-/** Statuses a member can start from (drag to "Sedang Dikerjakan"). The server still re-validates. */
+/** Same rule as the web "Mulai" button: not started / to do / revision can be started (the server re-validates). */
 export const isStartable = (s: Status) => s === 'not_started' || s === 'todo' || s === 'revision';
+/** Statuses a leader/management may set by hand from the detail screen (review-driven ones go through submit/review). */
+export const MANUAL_STATUS: Status[] = ['todo', 'in_progress', 'cancelled'];
 
 export type Activity = {
-  id: string; activity_type: string; created_at: string;
-  actor: { user_id: string; display_name: string } | null;
-  task: { id: string; title: string } | null;
-  metadata?: Record<string, unknown> | null;
+  id: string; event_type: string; created_at: string; actor_name: string | null;
+  task: { id: string; title: string } | null; summary: string;
 };
 export type ActivityPage = { items: Activity[]; next_cursor: string | null };
-export type DriveFolder = { id: string; name: string };
 export type Meta = { members: { user_id: string; display_name: string; email: string }[]; projects: { id: string; name: string }[] };
+export type SheetDoc = { id: string; title: string; doc_type: string };
+export type SheetList = { drive_connected: boolean; items: SheetDoc[] };
+export type SheetPreview =
+  | { ok: true; tabs: string[]; tab: string; tables: string[]; table: string; ready: boolean; recognized: string[]; row: number | null; note: string }
+  | { ok: false; error: string };
+export type SheetLink = { doc_id: string; tab: string; table?: string | null };
+export type WithWarning = { sheet_warning?: string | null };
 
+/** Filter chips of the Aktivitas tab (same event groups as the web Activity page). */
 export const ACTIVITY_FILTERS: { v: string; l: string }[] = [
-  { v: '', l: 'Semua' }, { v: 'task_created', l: 'Dibuat' }, { v: 'task_assigned', l: 'Diberikan' }, { v: 'task_started', l: 'Dimulai' },
-  { v: 'file_uploaded', l: 'File' }, { v: 'result_submitted', l: 'Diajukan' }, { v: 'revision_requested', l: 'Revisi' }, { v: 'task_completed', l: 'Selesai' },
+  { v: '', l: 'Semua' }, { v: 'created', l: 'Dibuat' }, { v: 'status', l: 'Status' }, { v: 'submit', l: 'Submission' },
+  { v: 'review', l: 'Review' }, { v: 'comment', l: 'Komentar' }, { v: 'edit', l: 'Diubah' },
 ];
-export const ACTIVITY_VERB: Record<string, string> = {
-  task_created: 'membuat tugas', task_assigned: 'memberikan tugas', task_started: 'memulai tugas', file_uploaded: 'mengunggah file untuk',
-  result_submitted: 'mengajukan hasil', revision_requested: 'meminta revisi untuk', task_completed: 'menyelesaikan tugas',
-  task_proposed: 'mengajukan tugas', task_approved: 'menyetujui pengajuan', task_rejected: 'menolak pengajuan',
-};
 
 const qs = (o: Record<string, string | number | undefined>) =>
   Object.entries(o).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&');
+const enc = encodeURIComponent;
 
 export const api = {
   tasks: (scope: 'mine' | 'all', status: string, limit = 50) =>
     ipc.api<{ items: TaskSummary[]; has_more: boolean }>('GET', `/api/desktop/tasks?${qs({ scope, status, limit })}`),
-  detail: (id: string) => ipc.api<TaskDetail>('GET', `/api/desktop/tasks/${encodeURIComponent(id)}`),
-  setStatus: (id: string, to: Status) => ipc.api<{ ok: true; status: Status }>('PATCH', `/api/desktop/tasks/${encodeURIComponent(id)}/status`, { to }),
-  approval: (id: string, decision: 'approved' | 'rejected', note?: string) =>
-    ipc.api('POST', `/api/desktop/tasks/${encodeURIComponent(id)}/approval`, { decision, note: note || undefined }),
+  detail: (id: string) => ipc.api<TaskDetail>('GET', `/api/desktop/tasks/${enc(id)}`),
+  setStatus: (id: string, to: Status) => ipc.api<{ ok: true; status: Status } & WithWarning>('PATCH', `/api/desktop/tasks/${enc(id)}/status`, { to }),
   review: (id: string, submission_id: string, decision: 'approved' | 'revision_requested', feedback: string) =>
-    ipc.api('POST', `/api/desktop/tasks/${encodeURIComponent(id)}/review`, { submission_id, decision, feedback: feedback || undefined }),
-  submit: (body: { task_id: string; message?: string; link?: string; version_ids: string[] }) => ipc.api<{ submission_id: string }>('POST', '/api/desktop/submissions', body),
-  createTask: (body: Record<string, unknown>) => ipc.api<{ id: string; status?: Status }>('POST', '/api/desktop/tasks', body),
-  addReferences: (id: string, version_ids: string[]) => ipc.api('POST', `/api/desktop/tasks/${encodeURIComponent(id)}/references`, { version_ids }),
+    ipc.api<WithWarning>('POST', `/api/desktop/tasks/${enc(id)}/review`, { submission_id, decision, feedback: feedback || undefined }),
+  reviseOwn: (id: string) => ipc.api<WithWarning>('POST', `/api/desktop/tasks/${enc(id)}/revise`),
+  submit: (body: { task_id: string; message?: string; link?: string; version_ids: string[] }) => ipc.api<{ submission_id: string } & WithWarning>('POST', '/api/desktop/submissions', body),
+  comment: (id: string, body: string) => ipc.api<{ id: string }>('POST', `/api/desktop/tasks/${enc(id)}/comments`, { body }),
+  toggleItem: (id: string, itemId: string, done: boolean) => ipc.api('PATCH', `/api/desktop/tasks/${enc(id)}/checklist/${enc(itemId)}`, { done }),
+  updateTask: (id: string, body: Record<string, unknown>) => ipc.api<WithWarning>('PATCH', `/api/desktop/tasks/${enc(id)}`, body),
+  setAssignees: (id: string, assignee_ids: string[]) => ipc.api<WithWarning>('PUT', `/api/desktop/tasks/${enc(id)}/assignees`, { assignee_ids }),
+  archive: (id: string, archived: boolean) => ipc.api('POST', `/api/desktop/tasks/${enc(id)}/archive`, { archived }),
+  deleteTask: (id: string) => ipc.api('DELETE', `/api/desktop/tasks/${enc(id)}`),
+  addItem: (id: string, title: string) => ipc.api('POST', `/api/desktop/tasks/${enc(id)}/checklist`, { title }),
+  renameItem: (id: string, itemId: string, title: string) => ipc.api('PUT', `/api/desktop/tasks/${enc(id)}/checklist/${enc(itemId)}`, { title }),
+  deleteItem: (id: string, itemId: string) => ipc.api('DELETE', `/api/desktop/tasks/${enc(id)}/checklist/${enc(itemId)}`),
+  createTask: (body: Record<string, unknown>) => ipc.api<{ id: string } & WithWarning>('POST', '/api/desktop/tasks', body),
   meta: () => ipc.api<Meta>('GET', '/api/desktop/meta'),
-  driveFolders: () => ipc.api<{ items: DriveFolder[] }>('GET', '/api/desktop/drive/folders'),
-  createDriveFolder: (name: string) => ipc.api<DriveFolder>('POST', '/api/desktop/drive/folders', { name }),
+  sheets: () => ipc.api<SheetList>('GET', '/api/desktop/sheets'),
+  sheetPreview: (doc: string, tab?: string, table?: string) => ipc.api<SheetPreview>('GET', `/api/desktop/sheets/preview?${qs({ doc, tab, table })}`),
   activities: (type: string, cursor: string | null, limit = 20) =>
     ipc.api<ActivityPage>('GET', `/api/desktop/activities?${qs({ type, cursor: cursor ?? undefined, limit })}`),
 };

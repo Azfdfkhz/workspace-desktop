@@ -1,5 +1,28 @@
 # STATUS — Workspace Desktop
 
+## Tambahan: manajemen tugas di island (terbaru)
+Leader/Management kini bisa dari detail tugas: **Edit tugas** (judul, deskripsi, prioritas, deadline WIB, project, PIC), **tambah / ubah nama / hapus item checklist**, **Arsipkan**, dan **Hapus** (konfirmasi 2 langkah). Endpoint web baru: `PATCH/DELETE tasks/:id`, `PUT tasks/:id/assignees`, `POST tasks/:id/archive`, `POST tasks/:id/checklist`, `PUT/DELETE tasks/:id/checklist/:itemId`. Belum dijalankan (hanya `tsc` island lolos). Masih belum ada di island: Kalender, Dokumen, Tim, upload ke Google Drive.
+
+## Samakan fungsi UI dengan team-workspace
+Acuan: web app `team-workspace` (statusnya, aturan, dan endpoint). Island kini hanya memakai endpoint yang ada di web.
+
+**Island (`src/island/*`)**
+- **Tugas:** tab waktu sama dengan web "Tugas Saya" — Hari ini · Minggu ini · Nanti · Semua aktif · Selesai (WIB, `tugas.ts` = salinan aturan `src/lib/tugas.ts` web, ada tesnya) + 4 angka ringkasan (Aktif / Terlambat / Perlu revisi / Menunggu review). Area "Dikerjakan" (seret kartu / ▶ Mulai) tetap. Leader/Management: filter Tugas saya · Semua tugas (chip status) · Perlu review.
+- **Detail:** checklist bisa dicentang, komentar (tulis + daftar, Ctrl+Enter), ubah status manual (To do / Dikerjakan / Batalkan dengan konfirmasi 2 langkah) untuk Leader/Management, "Buka Revisi" (Leader, hasil sendiri), review Setujui / Minta revisi, tombol "Mulai Kerjakan / Kerjakan Revisi / Kirim untuk Review / Kirim Ulang". Peringatan Spreadsheet dari server ditampilkan.
+- **Tugas Baru:** hanya Leader/Management (tab disembunyikan untuk Member, sama dengan web). Form = "Buat tugas" web: judul, deskripsi, checklist, prioritas, deadline WIB, project, PIC lebih dari satu, kartu **Simpan ke Spreadsheet** (spreadsheet → tab → tabel + pratinjau kolom). Setelah tersimpan, detail tugas dibuka.
+- **Aktivitas:** data/kalimat sama dengan halaman Activity web; filter Dibuat / Status / Submission / Review / Komentar / Diubah.
+- **Dihapus karena tidak ada di web:** pengajuan tugas oleh anggota (`pending_approval`, persetujuan), folder Google Drive bebas di form dan di "Kirim ke", lampiran referensi saat membuat tugas. "Kirim file dari island" kini hanya ke tugas (Dikerjakan / Revisi).
+- Label status disamakan dengan web (Belum mulai, To do, Dikerjakan, Direview, Revisi, Selesai).
+
+**Web (`team-workspace`, `src/app/api/desktop/`)**: baru `activities`, `sheets`, `sheets/preview`; `POST tasks` menerima `sheet`; ringkasan tugas membawa `progress`/`updated_at`. Lihat `CONTRACT.md`.
+
+**Belum / catatan jujur**
+- Belum diuji: `npm install`, `cargo check`, build Tauri, dan route web belum dijalankan (sandbox tanpa jaringan). Yang sudah lolos: `tsc` strict untuk `src/island` + `bubble.ts` (dengan stub Tauri) dan tes `tugas.test.ts` (4 kasus).
+- Panel React (Buka Aplikasi) tidak diubah; form "Buat task"-nya sudah mirip web.
+- Belum ada di island (ada di web): kalender, dokumen, tim, upload ke Google Drive (desktop tetap ke Supabase Storage maks 10 MB), Tutorial.
+- `src-tauri` masih punya parameter `folder_id` di `upload_file` (tidak dipakai lagi).
+
+---
 ## Perbaikan glitch "loncat saat klik" (terbaru)
 Penyebab yang ditemukan di kode:
 - Setiap klik me-render ulang layar island dan `.cx-pane` memutar ulang animasi fade/slide (+ blur) → berkedip.

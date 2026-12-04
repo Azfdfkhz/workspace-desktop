@@ -116,57 +116,21 @@ Bubble JS → Rust: click tanpa drag → `bubble_toggle`; gerak >4px saat mouse 
 
 
 ---
-## PRD v2.0 additions (Dynamic Island Task Control Center)
-The island client (`src/island/*`) already calls these. Endpoints marked **NEW** do not exist on the web app yet; the island degrades gracefully (error box / "belum tersedia") until they do. SQL: `docs/backend/prd-v2.sql`.
+## Parity with team-workspace (web is the source of truth)
+The island only uses endpoints that exist in the web app. The earlier PRD v2 inventions (member proposals / `pending_approval`,
+`tasks/:id/approval`, `tasks/:id/references`, `drive/folders`) were removed; `docs/backend/prd-v2.sql` is obsolete and must not be applied.
 
-### Status mapping (single source: `src/island/model.ts`)
-| PRD v2 | Backend value | Label (UI) |
+Rules copied from the web: only Leader/Management create tasks; status names Belum mulai · To do · Dikerjakan · Direview · Revisi · Selesai · Dibatalkan;
+"Tugas Saya" tabs Hari ini / Minggu ini / Nanti / Semua aktif / Selesai (WIB); deadline from the form is read as WIB; every status change, submit and review
+returns `sheet_warning` when the task is linked to a Google Sheet and the row could not be updated (the change itself is saved).
+
+### Added to the desktop API (web repo, `src/app/api/desktop/`)
+| Method/path | Auth | Notes |
 |---|---|---|
-| `pending_approval` | **`pending_approval` (NEW enum value)** | Menunggu Persetujuan |
-| `assigned` | `not_started` / `todo` | Ditugaskan |
-| `in_progress` | `in_progress` | Sedang Dikerjakan |
-| `submitted` + `in_review` | `in_review` | Menunggu Review |
-| `revision_requested` | `revision` | Perlu Revisi |
-| `completed` / `cancelled` | same | Selesai / Dibatalkan |
+| GET `activities` | Bearer | `type?` (`created`\|`status`\|`submit`\|`review`\|`comment`\|`edit`) `cursor?` (ISO `created_at`) `limit(≤50,def 20)` → `{items:[{id,event_type,created_at,actor_name,task{id,title}\|null,summary}],next_cursor}`; same data/wording as the web Activity page |
+| GET `sheets` | leader/mgmt | `{drive_connected,items:[{id,title,doc_type}]}` — Google Sheets in the Dokumen list |
+| GET `sheets/preview` | leader/mgmt | `doc` `tab?` `table?` → `{ok:true,tabs,tab,tables,table,ready,recognized,row,note}` or `{ok:false,error}` (same as the web "Simpan ke Spreadsheet" preview) |
+| POST `tasks` | leader/mgmt | now also accepts `sheet:{doc_id,tab,table?}`; response `{id,sheet_warning}` |
+| GET `tasks` / `tasks/:id` | Bearer | `TaskSummary` gains `progress {done,total}\|null` and `updated_at`; `scope=all&status=...` for leader/mgmt |
 
-Server rules (PRD §10, must be enforced server-side, never only in the UI):
-- Member `POST tasks` → forced `status='pending_approval'`, `assignee_ids` may only be the member unless policy allows otherwise.
-- `pending_approval → assigned` only through `POST tasks/:id/approval` by leader/mgmt.
-- Setting `in_progress` records `started_at`; a submission records `submitted_at`; `completed` only after an approving review.
-- Every transition writes a `task_activities` row (audit trail).
-
-### Additions to existing payloads (all optional, client tolerates absence)
-- `TaskSummary.created_by {user_id,display_name}` ("Pemberi tugas"), `TaskSummary.progress {done,total}`.
-- `TaskDetail.drive_folder {id,name,url|null}`.
-- `GET tasks?status=` accepts `pending_approval`.
-
-### NEW endpoints
-| Method/path | Auth | Request | Response |
-|---|---|---|---|
-| POST `tasks/:id/approval` | leader/mgmt | `{decision:'approved'\|'rejected', note?}` | `{ok:true}`; approved → `assigned` + notify assignee; rejected → `cancelled` + notify proposer |
-| POST `tasks/:id/references` | task participant | `{version_ids[]}` (files uploaded via `uploads/*` with `task_id`) | `{ok:true}` supporting attachments at creation |
-| GET `activities` | Bearer | `type?` `cursor?` `limit(≤50,def 20)` | `{items:[{id,activity_type,actor{user_id,display_name}\|null,task{id,title}\|null,created_at,metadata?}],next_cursor\|null}`; visibility follows workspace access (FR-030) |
-| GET `drive/folders` | Bearer | – | `{items:[{id,name}]}`; 404/409 when Drive is not connected |
-| POST `drive/folders` | Bearer | `{name}` | `{id,name}` (created through Google Drive API **server-side**; no Google credentials in the desktop app) |
-| GET `meta` | **also members (read-only members + projects)** so a member can propose a task for a PIC | | existing shape |
-
-`activity_type` values used by the client: `task_created task_assigned task_started file_uploaded result_submitted revision_requested task_completed task_proposed task_approved task_rejected`.
-
-### Drive uploads
-The desktop client still uploads through `uploads/*` (Supabase storage). Mirroring to the task's Drive folder, storing `drive_file_id` and confirming the upload is the **server's** job; a submission must only succeed after the server confirms the stored file (PRD §8, last paragraph).
-
-## Addendum — Redesign v2 round 3 (status pills, Kirim ke, Quick Menu, PIN & Pilih Workspace)
-
-All additions are optional for the web app: the desktop app degrades gracefully when an endpoint is missing.
-
-| Endpoint | Used by | Notes |
-|---|---|---|
-| `GET /api/desktop/workspaces` → `{ items: [{ id, name, role: 'leader'\|'management'\|'member', member_count, stats?: { open, revision, unread } }], current_id? }` | Pilih Workspace (once per login) | ≤1 item or any error ⇒ the picker is skipped. |
-| `POST /api/desktop/workspaces/select` `{ workspace_id }` | Pilih Workspace → "Lanjutkan" | After success the app calls `refresh_me`; `/me` must return the chosen workspace. |
-| `POST /api/desktop/uploads` and `POST /api/desktop/uploads/complete` with `{ folder_id, file_name, file_size }` (instead of `task_id`) | Island "Kirim ke → Folder Drive" | Same presigned-upload pipeline as task uploads; exactly one of `task_id` / `folder_id` is sent. |
-| `GET /api/desktop/notifications?unread=1&limit=10` | Status pills | `event_type` is matched by keyword: `revision`→Revisi diminta, `approved`/`completed`→Disetujui, `submitted`/`submission`/`review`→Menunggu review (member) or Review (leader/management), `assign`/`created`/`proposed`→Tugas baru. Anything else → generic notification pill. |
-| `/calendar`, `/files` (web routes) | Quick Menu → Kalender, Files via `open_web` | Adjust in `src/bubble.ts` (`qm:calendar`, `qm:files`) if the web routes differ. |
-
-Tauri command change: `upload_file(task_id?: string, folder_id?: string, path)` — exactly one destination is required.
-`get_phase` now also returns `profile { display_name, email, workspace_name, role }` (last known user, also while locked).
-`CmdError` gained `remaining?: number` (PIN attempts left, `bad_password` only).
+Already existing and now used by the island: `tasks/:id/comments`, `tasks/:id/checklist/:itemId`, `tasks/:id/revise` (Leader "Buka Revisi"), `tasks/:id/status` (manual status).

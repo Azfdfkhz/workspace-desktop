@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
-export type Status = 'pending_approval' | 'not_started' | 'todo' | 'in_progress' | 'in_review' | 'revision' | 'completed' | 'cancelled';
+export type Status = 'not_started' | 'todo' | 'in_progress' | 'in_review' | 'revision' | 'completed' | 'cancelled';
 export type Priority = 'low' | 'medium' | 'high' | 'urgent';
 export type Role = 'leader' | 'management' | 'member';
 export type Phase = 'setup' | 'locked' | 'login' | 'ready';
@@ -12,10 +12,9 @@ export type Me = {
 export type TaskSummary = {
   id: string; title: string; status: Status; priority: Priority; due_at: string | null; overdue: boolean;
   project: { id: string; name: string } | null; assignees: { user_id: string; display_name: string }[];
-  /** PRD v2: "Pemberi tugas". Optional until the backend sends it. */
-  created_by?: { user_id: string; display_name: string } | null;
-  /** PRD v2: progress (checklist). Optional until the backend sends it. */
+  /** Checklist progress (null when the task has no checklist). */
   progress?: { done: number; total: number } | null;
+  updated_at?: string | null;
 };
 export type Attachment = {
   id: string; source_type: 'supabase' | 'google_drive' | 'external_link' | 'text'; file_name: string | null; mime_type: string | null;
@@ -28,8 +27,8 @@ export type TaskDetail = TaskSummary & {
   latest_submission: { id: string; number: number; message: string | null; submitted_at: string; submitted_by_name: string; attachments: Attachment[] } | null;
   latest_review: { decision: 'approved' | 'revision_requested'; feedback: string | null; reviewed_at: string; reviewer_name: string } | null;
   allowed_status: Status[]; can_submit: boolean; can_review: boolean;
-  /** PRD v2: linked Google Drive folder. Optional until the backend sends it. */
-  drive_folder?: { id: string; name: string; url: string | null } | null;
+  /** Leader re-opens a result they submitted themselves (completed -> revision). */
+  can_revise_own?: boolean;
 };
 export type Notif = { id: string; event_type: string; title: string; resource_type: string | null; resource_id: string | null; read_at: string | null; created_at: string };
 export type ShortcutCfg = { key: string; enabled: boolean };
@@ -99,8 +98,6 @@ export const ipc = {
   islandFocus: () => call<object>('island_focus'),
   pickFile: () => call<{ path: string; name: string; size: number } | null>('pick_file'),
   uploadFile: (task_id: string, path: string) => call<{ version_id: string; file_name: string }>('upload_file', { taskId: task_id, task_id, path }),
-  /** Island "Kirim ke Folder Drive": same upload pipeline, destination = Drive folder. */
-  uploadToDrive: (folder_id: string, path: string) => call<{ version_id?: string; file_name?: string }>('upload_file', { folderId: folder_id, folder_id, path }),
   openWeb: (path?: string) => call<object>('open_web', { path: path ?? null }),
   getSettings: () => call<Settings>('get_settings'),
   saveSettings: (patch: Partial<Omit<Settings, 'island' | 'window'>> & { island?: Partial<IslandSettings>; window?: { snap_enabled: boolean } }) => call<Settings>('save_settings', { patch }),

@@ -4,9 +4,9 @@ import { errMsg } from './lib/ipc';
 import { PIN_MAX, digitsOnly } from './lib/pin';
 
 export const STATUS_LABEL: Record<Status, string> = {
-  pending_approval: 'Menunggu Persetujuan', not_started: 'Belum dimulai', todo: 'Ditugaskan', in_progress: 'Sedang Dikerjakan', in_review: 'Menunggu Review', revision: 'Perlu Revisi', completed: 'Selesai', cancelled: 'Dibatalkan',
+  not_started: 'Belum dimulai', todo: 'Ditugaskan', in_progress: 'Sedang Dikerjakan', in_review: 'Menunggu Review', revision: 'Perlu Revisi', completed: 'Selesai', cancelled: 'Dibatalkan',
 };
-export const STATUS_ICON: Record<Status, string> = { pending_approval: '⏳', not_started: '○', todo: '○', in_progress: '◐', in_review: '◔', revision: '↻', completed: '✓', cancelled: '✕' };
+export const STATUS_ICON: Record<Status, string> = { not_started: '○', todo: '○', in_progress: '◐', in_review: '◔', revision: '↻', completed: '✓', cancelled: '✕' };
 export const PRIORITY_LABEL: Record<Priority, string> = { low: 'Rendah', medium: 'Sedang', high: 'Tinggi', urgent: 'Mendesak' };
 
 export const StatusBadge = ({ s }: { s: Status }) => (

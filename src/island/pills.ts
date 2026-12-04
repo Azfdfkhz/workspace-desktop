@@ -75,7 +75,7 @@ export function taskBadge(t: Pick<TaskSummary, 'status' | 'overdue'>): { text: s
   if (t.overdue) return { text: 'Terlambat', tone: 'bad' };
   const m: Record<Status, { text: string; tone: 'bad' | 'info' | 'warn' | 'ok' | '' }> = {
     revision: { text: 'Revisi', tone: 'bad' }, in_progress: { text: 'Dikerjakan', tone: 'info' }, in_review: { text: 'Direview', tone: 'warn' },
-    pending_approval: { text: 'Menunggu', tone: 'warn' }, not_started: { text: 'Ditugaskan', tone: 'ok' }, todo: { text: 'Ditugaskan', tone: 'ok' },
+    not_started: { text: 'Ditugaskan', tone: 'ok' }, todo: { text: 'Ditugaskan', tone: 'ok' },
     completed: { text: 'Selesai', tone: 'ok' }, cancelled: { text: 'Batal', tone: '' },
   };
   return m[t.status];
