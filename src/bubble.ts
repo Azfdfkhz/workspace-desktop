@@ -3,6 +3,7 @@
 //   idle pill · status pills (deadline, terlambat, review, revisi, terkirim, tugas baru, disetujui, leader review)
 //   upload / error pills · hover preview (Dashboard · Task · Notifikasi + drop zone) · task center (center.ts)
 //   floating bubble (orb + badge) with Quick Menu (+ Lainnya: Media, Notes, Quick Tools).
+import { AVATAR_COLORS } from './lib/format';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import './island/capsule.css';
@@ -65,7 +66,7 @@ const ic = (inner: string, size = 18, cls = '') => svgIcon(inner, size, cls);
 const btn = (cls: string, act: string, label?: string, aria?: string) => {
   const b = h('button', cls, label); b.type = 'button'; b.dataset.act = act; if (aria) b.setAttribute('aria-label', aria); return b;
 };
-const AV_COLORS = ['#6d8cf5', '#59c08a', '#e57f7f', '#a98be8', '#e5a95c'];
+const AV_COLORS = AVATAR_COLORS; // website colorFor palette (shared)
 const avColor = (i: string) => AV_COLORS[[...i].reduce((a, c) => a + c.charCodeAt(0), 0) % AV_COLORS.length]!;
 const errText = (e: unknown) => (typeof e === 'object' && e && 'message' in e ? String((e as { message: unknown }).message) : String(e)) || 'Gagal';
 
@@ -232,7 +233,7 @@ function peekView(): HTMLElement {
       mid.append(title, sub);
       if (people.length > 0 || nextDue) {
         const row = h('div', 'people'); const stack = h('div', 'stack');
-        people.forEach((p) => { const a = h('span', 'av', p); a.style.background = avColor(p); stack.append(a); });
+        people.forEach((p) => { const a = h('span', 'av', p); a.style.background = `${avColor(p)}33`; stack.append(a); });
         if (peopleMore > 0) stack.append(h('span', 'avmore', `+${peopleMore}`));
         const due = h('span', 'due'); if (nextDue) { const m = minutesUntil(nextDue); due.append('Deadline ', h('b', '', m !== null && m >= 0 && m < 60 * 24 ? hhmm(new Date(nextDue), state.island.clock_24h) : new Date(nextDue).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }))); }
         row.append(stack, due); mid.append(row);
@@ -303,7 +304,7 @@ function qmView(): HTMLElement {
     );
     // per-tile accent colours from the sheet
     const tiles = g.querySelectorAll<HTMLElement>('.tile');
-    const col = ['var(--brand-600)', 'var(--info)', 'var(--warn)', '', 'var(--ink-2)', 'var(--ink-2)'];
+    const col = ['var(--i-accent)', 'var(--i-info)', 'var(--i-warn)', '', 'var(--i-ink-2)', 'var(--i-ink-2)'];
     tiles.forEach((t, i) => { if (col[i]) t.style.color = col[i]!; });
     box.append(g);
   } else if (qm === 'more') {

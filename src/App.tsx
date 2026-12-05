@@ -5,11 +5,16 @@ import { Home, TaskList, TaskDetailView, CreateTask } from './screens/tasks';
 import { Notifications, SettingsScreen } from './screens/misc';
 import { Spinner } from './ui';
 import { SnapIndicator } from './components/SnapIndicator';
+import Icon from './components/Icon';
+import Avatar from './components/Avatar';
+import { initials as ini } from './lib/format';
 
+// Nav vocabulary follows the website (Dashboard / Tugas / Pengaturan). Notifications live in the top bar bell, as on the website.
 const TABS: { view: View; label: string; icon: string }[] = [
-  { view: 'home', label: 'Beranda', icon: '⌂' }, { view: 'tasks', label: 'Task', icon: '☑' },
-  { view: 'notifications', label: 'Notifikasi', icon: '🔔' }, { view: 'settings', label: 'Pengaturan', icon: '⚙' },
+  { view: 'home', label: 'Dashboard', icon: 'dashboard' }, { view: 'tasks', label: 'Tugas', icon: 'tasks' },
+  { view: 'notifications', label: 'Notifikasi', icon: 'bell' }, { view: 'settings', label: 'Pengaturan', icon: 'settings' },
 ];
+const ROLE_LABEL: Record<string, string> = { leader: 'Leader', management: 'Management', member: 'Member' };
 
 function applyTheme(t: Settings['theme']) {
   const dark = t === 'dark' || (t === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
@@ -107,59 +112,61 @@ export default function App() {
 
   const quickCreate = me.role !== 'member';
   const activeView = nav.view === 'task' || nav.view === 'create' ? 'tasks' : nav.view;
-  const initials = me.user.display_name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? '').join('').toUpperCase();
+  const roleLabel = ROLE_LABEL[me.role] ?? 'Member';
+  const current = TABS.find((t) => t.view === activeView)?.label ?? 'Detail tugas';
+  const side = TABS.filter((t) => t.view !== 'notifications');
+  const link = (t: (typeof TABS)[number]) => (
+    <button key={t.view} onClick={() => tab(t.view)} aria-current={activeView === t.view ? 'page' : undefined} title={t.label} className="nav-link">
+      <Icon name={t.icon} className="h-5 w-5 shrink-0" /><span data-rail="hide">{t.label}</span>
+    </button>
+  );
   return (
     <div className="app-shell">
       <SnapIndicator />
       <aside className="app-sidebar">
-        <div className="brand-lockup">
-          <div className="brand-mark">W</div>
-          <div className="brand-copy"><strong>workspace</strong><span>DESKTOP</span></div>
+        <div className="mb-5 flex items-center gap-3">
+          <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-xl font-bold text-on-primary">T</span>
+          <span data-rail="hide" className="text-xl font-bold tracking-tight text-ink">Teamspace</span>
         </div>
-        <div className="workspace-switcher">
-          <div className="workspace-avatar">{me.workspace.name.slice(0, 1).toUpperCase()}</div>
-          <div className="workspace-meta"><strong>{me.workspace.name}</strong><span>{me.role === 'member' ? 'Member workspace' : 'Workspace manager'}</span></div>
-          <span className="switcher-chevron">⌄</span>
+        <div data-rail="hide" className="mb-[26px] flex h-[52px] items-center gap-3 rounded-2xl bg-sunken px-3">
+          <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-primary-soft text-xs font-bold text-primary-dark">{ini(me.workspace.name)}</span>
+          <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold leading-tight text-ink">{me.workspace.name}</p><p className="truncate text-xs leading-tight text-muted">{roleLabel}</p></div>
         </div>
-        <div className="sidebar-label">MENU UTAMA</div>
-        <nav className="sidebar-nav" aria-label="Navigasi utama">
-          {TABS.map((t) => {
-            const active = activeView === t.view;
-            return (
-              <button key={t.view} onClick={() => tab(t.view)} aria-current={active ? 'page' : undefined}
-                className={`sidebar-link ${active ? 'active' : ''}`}>
-                <span className="sidebar-icon" aria-hidden>{t.icon}</span>
-                <span>{t.label}</span>
-                {t.view === 'notifications' && me.stats.unread > 0 && <span className="sidebar-count">{me.stats.unread > 99 ? '99+' : me.stats.unread}</span>}
-              </button>
-            );
-          })}
-        </nav>
-        <div className="sidebar-spacer" />
-        <div className="sidebar-help"><span className="help-icon">?</span><div><strong>Butuh bantuan?</strong><span>Buka workspace web untuk panduan.</span><button onClick={() => ipc.openWeb().catch(() => {})}>Pusat bantuan ↗</button></div></div>
-        <div className="sidebar-profile">
-          <div className="profile-avatar">{initials || 'U'}</div>
-          <div className="profile-meta"><strong>{me.user.display_name}</strong><span>{me.user.email}</span></div>
-          <button className="profile-more" title="Pengaturan" onClick={() => tab('settings')}>···</button>
+        <p data-rail="hide" className="section-head mb-2.5 px-3.5">Utama</p>
+        <nav aria-label="Navigasi utama" className="flex flex-col gap-1">{side.filter((t) => t.view !== 'settings').map(link)}</nav>
+        <p data-rail="hide" className="section-head mb-2.5 mt-5 px-3.5">Workspace</p>
+        <nav aria-label="Workspace" className="flex flex-col gap-1">{side.filter((t) => t.view === 'settings').map(link)}</nav>
+        <div className="mt-auto flex items-center gap-3 pt-6">
+          <Avatar name={me.user.display_name} size="lg" />
+          <div data-rail="hide" className="min-w-0 flex-1"><p className="truncate text-sm font-semibold leading-tight text-ink">{me.user.display_name}</p><p className="truncate text-xs leading-tight text-muted">{roleLabel}</p></div>
+          <button data-rail="hide" className="flex h-9 w-9 items-center justify-center rounded-xl text-muted hover:bg-sunken hover:text-ink" aria-label="Buka di web" title="Buka Workspace di web" onClick={() => ipc.openWeb().catch(() => {})}><Icon name="external" className="h-5 w-5" /></button>
         </div>
       </aside>
       <main className="app-main">
-        <div className="window-chrome" data-tauri-drag-region>
-          <div className="chrome-context" data-tauri-drag-region><span className="chrome-dot" /><span data-tauri-drag-region>Workspace Desktop</span><span className="chrome-separator">/</span><span className="chrome-current" data-tauri-drag-region>{TABS.find((t) => t.view === activeView)?.label ?? 'Detail task'}</span></div>
-          <div className="chrome-actions">
-            <span className={`connection-state ${offline ? 'is-offline' : ''}`}><i /> {offline ? 'Offline' : 'Terhubung'}</span>
-            <button className="window-control" aria-label="Minimize" title="Minimize" onClick={() => ipc.panelMinimize().catch(() => {})}>−</button>
-            <button className="window-control window-control-close" aria-label="Tutup panel" title="Tutup panel" onClick={() => ipc.panelClose().catch(() => {})}>×</button>
+        <header className="topbar">
+          <div className="topbar-bar" data-tauri-drag-region>
+                        <span data-tauri-drag-region className="truncate text-sm font-semibold text-ink">{current}</span>
+            <span className={`ml-auto flex shrink-0 items-center gap-2 text-xs ${offline ? 'text-warn' : 'text-muted'}`} data-narrow="hide" title={offline ? 'Offline' : 'Terhubung'}><i aria-hidden className={`h-2 w-2 rounded-full ${offline ? 'bg-warn' : 'bg-primary'}`} />{offline ? 'Offline' : 'Terhubung'}</span>
           </div>
-        </div>
+          {quickCreate && <button onClick={() => go('create')} aria-label="Buat tugas" title="Buat tugas" className="flex h-11 shrink-0 items-center whitespace-nowrap rounded-xl bg-primary-deep px-4 text-sm font-semibold text-on-primary shadow-card transition-colors hover:bg-forest max-[640px]:w-11 max-[640px]:justify-center max-[640px]:px-0">+<span className="ml-1 max-[640px]:hidden">Buat tugas</span></button>}
+          <button onClick={() => tab('notifications')} aria-label={me.stats.unread ? `Notifikasi, ${me.stats.unread} belum dibaca` : 'Notifikasi'} aria-current={activeView === 'notifications' ? 'page' : undefined} className={`topbar-tile ${activeView === 'notifications' ? 'on' : ''}`}>
+            <Icon name="bell" className="h-5 w-5" />
+            {me.stats.unread > 0 && <span className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-bad px-1 text-[10px] font-bold text-white ring-2 ring-canvas">{me.stats.unread > 99 ? '99+' : me.stats.unread}</span>}
+          </button>
+          <button onClick={() => tab('settings')} aria-label="Pengaturan akun" title="Pengaturan" className="topbar-tile optional !bg-peach text-sm font-bold !text-peach-ink">{ini(me.user.display_name)}</button>
+          <div className="topbar-win">
+            <button className="win-btn" aria-label="Minimize" title="Minimize" onClick={() => ipc.panelMinimize().catch(() => {})}><Icon name="minus" className="h-4 w-4" /></button>
+            <button className="win-btn close" aria-label="Tutup panel" title="Tutup panel" onClick={() => ipc.panelClose().catch(() => {})}><Icon name="close" className="h-4 w-4" /></button>
+          </div>
+        </header>
         {pending && ((pending.files?.length ?? 0) > 0 || pending.link) && (
-          <div className="drop-banner" role="status">
-            <span>📎 Dari island: {[pending.files?.length ? `${pending.files.length} file` : '', pending.link ? 'tautan' : ''].filter(Boolean).join(' + ')} siap dilampirkan. Buka task, lalu tekan <b>Submit Work</b>.</span>
-            <button className="btn btn-sm" onClick={() => ipc.clearPendingDrop().catch(() => {})}>Batal</button>
+          <div className="mb-4 flex flex-none items-center justify-between gap-3 rounded-2xl border border-primary/30 bg-primary-soft px-4 py-3 text-sm text-primary-dark" role="status">
+            <span>Dari island: {[pending.files?.length ? `${pending.files.length} file` : '', pending.link ? 'tautan' : ''].filter(Boolean).join(' + ')} siap dilampirkan. Buka tugas, lalu tekan <b>Kirim hasil</b>.</span>
+            <button className="btn btn-sm shrink-0" onClick={() => ipc.clearPendingDrop().catch(() => {})}>Batal</button>
           </div>
         )}
         <div className="main-content">
-          {nav.view === 'home' && <Home me={me} go={go} quickCreate={quickCreate} onMe={setMe} />}
+          {nav.view === 'home' && <Home me={me} go={go} onMe={setMe} />}
           {nav.view === 'tasks' && <TaskList me={me} go={go} />}
           {nav.view === 'task' && nav.id && <TaskDetailView key={nav.id} id={nav.id} me={me} onBack={back} />}
           {nav.view === 'create' && (quickCreate ? <CreateTask onBack={back} onCreated={(id) => { setStack([]); setNav({ view: 'task', id }); }} /> : <TaskList me={me} go={go} />)}

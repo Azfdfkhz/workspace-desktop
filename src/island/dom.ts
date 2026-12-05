@@ -1,3 +1,4 @@
+import { AVATAR_COLORS } from '../lib/format';
 // Tiny DOM helpers for the vanilla-TS island (no React in the always-alive window).
 // Rule: user-provided text only ever goes through textContent. innerHTML is used for the static icon strings below.
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: string): HTMLElementTagNameMap[K] {
@@ -37,12 +38,13 @@ export function initials(name: string): string {
   const i = name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('');
   return i || '?';
 }
-const AV = ['#6d8cf5', '#59c08a', '#e57f7f', '#a98be8', '#e5a95c'];
+// Same palette as the website's colorFor() — shared constant; avatars are tinted discs with ink initials, like the website dashboard.
+const AV = AVATAR_COLORS;
 export const avColor = (seed: string) => AV[[...seed].reduce((a, c) => a + c.charCodeAt(0), 0) % AV.length]!;
 
 export function avatar(name: string, id: string): HTMLSpanElement {
   const a = h('span', 'cx-av', initials(name));
-  a.style.background = avColor(id || name);
+  a.style.background = `${avColor(id || name)}33`;
   a.title = name;
   return a;
 }

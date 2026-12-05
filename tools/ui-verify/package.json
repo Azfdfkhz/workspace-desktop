@@ -1,0 +1,1 @@
+{ "name": "ui-verify", "private": true, "type": "module", "description": "Dev-only visual + regression harness (mocked Tauri IPC, headless Chromium). Not part of the app bundle.", "devDependencies": { "playwright-core": "1.63.0" } }

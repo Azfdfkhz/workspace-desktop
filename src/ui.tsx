@@ -2,22 +2,36 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Priority, Status } from './lib/ipc';
 import { errMsg } from './lib/ipc';
 import { PIN_MAX, digitsOnly } from './lib/pin';
+import Icon from './components/Icon';
 
-export const STATUS_LABEL: Record<Status, string> = {
-  not_started: 'Belum dimulai', todo: 'Ditugaskan', in_progress: 'Sedang Dikerjakan', in_review: 'Menunggu Review', revision: 'Perlu Revisi', completed: 'Selesai', cancelled: 'Dibatalkan',
+// Status vocabulary + colors = team-workspace/src/components/ui.tsx (STATUS), so a task reads the same in both apps.
+export const STATUS: Record<Status, { label: string; cls: string; dot: string }> = {
+  not_started: { label: 'Belum mulai', cls: 'bg-neutral-soft text-muted', dot: 'bg-muted' },
+  todo: { label: 'To do', cls: 'bg-neutral-soft text-ink', dot: 'bg-muted' },
+  in_progress: { label: 'Dikerjakan', cls: 'bg-primary-light text-primary', dot: 'bg-primary' },
+  in_review: { label: 'Direview', cls: 'bg-warn-soft text-warn', dot: 'bg-warn' },
+  revision: { label: 'Revisi', cls: 'bg-bad-soft text-bad', dot: 'bg-bad' },
+  completed: { label: 'Selesai', cls: 'bg-ok-soft text-ok', dot: 'bg-ok' },
+  cancelled: { label: 'Dibatalkan', cls: 'bg-neutral-soft text-muted', dot: 'bg-line-strong' },
 };
-export const STATUS_ICON: Record<Status, string> = { not_started: '○', todo: '○', in_progress: '◐', in_review: '◔', revision: '↻', completed: '✓', cancelled: '✕' };
+export const STATUS_LABEL = Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [k, v.label])) as Record<Status, string>;
 export const PRIORITY_LABEL: Record<Priority, string> = { low: 'Rendah', medium: 'Sedang', high: 'Tinggi', urgent: 'Mendesak' };
+export const PRIORITY_CLS: Record<Priority, string> = { low: 'text-muted', medium: 'text-primary', high: 'text-warn', urgent: 'text-bad font-semibold' };
+/** Ring color at the left of a task row (website TugasRow RING). */
+export const RING: Record<Status, string> = {
+  revision: 'border-bad', in_progress: 'border-info', in_review: 'border-warn', completed: 'border-ok', todo: 'border-faint', not_started: 'border-faint', cancelled: 'border-line-strong',
+};
 
-export const StatusBadge = ({ s }: { s: Status }) => (
-  <span className={`badge ${s === 'revision' ? 'text-warn border-warn/40' : s === 'completed' ? 'text-ok border-ok/40' : ''}`}>
-    <span aria-hidden>{STATUS_ICON[s]}</span>{STATUS_LABEL[s]}
-  </span>
-);
+export const StatusBadge = ({ s }: { s: Status }) => {
+  const st = STATUS[s];
+  return (
+    <span className={`badge ${st?.cls ?? 'bg-neutral-soft text-muted'}`}>
+      <span aria-hidden className={`inline-block h-1 w-1 rounded-full ${st?.dot ?? 'bg-muted'}`} />{st?.label ?? s}
+    </span>
+  );
+};
 export const PriorityBadge = ({ p }: { p: Priority }) => (
-  <span className={`badge ${p === 'urgent' ? 'text-bad border-bad/40' : p === 'high' ? 'text-warn border-warn/40' : 'text-muted'}`}>
-    {p === 'urgent' ? '!! ' : p === 'high' ? '! ' : ''}{PRIORITY_LABEL[p]}
-  </span>
+  <span className={`text-xs ${PRIORITY_CLS[p]}`}>{p === 'urgent' ? '!! ' : p === 'high' ? '! ' : ''}{PRIORITY_LABEL[p]}</span>
 );
 
 export function fmtDate(iso: string | null | undefined): string {
@@ -30,15 +44,20 @@ export function fmtSize(n: number | null | undefined): string {
   return n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 }
 
-export const Spinner = ({ label = 'Memuat…' }: { label?: string }) => <p role="status" className="p-4 text-center text-muted">{label}</p>;
+export const Spinner = ({ label = 'Memuat…' }: { label?: string }) => <p role="status" className="p-6 text-center text-sm text-muted">{label}</p>;
 export const ErrorBox = ({ msg, onRetry }: { msg: string | null; onRetry?: () => void }) =>
   msg ? (
-    <div role="alert" className="rounded-xl border border-bad/40 bg-bad/10 p-2 text-xs text-bad">
-      ⚠ {msg} {onRetry && <button className="ml-1 underline" onClick={onRetry}>Coba lagi</button>}
+    <div role="alert" className="flex items-start gap-2 rounded-xl border border-bad-line bg-bad-soft p-3 text-sm text-bad">
+      <span aria-hidden className="mt-0.5 shrink-0">⚠</span>
+      <span>{msg} {onRetry && <button className="ml-1 font-medium underline" onClick={onRetry}>Coba lagi</button>}</span>
     </div>
   ) : null;
-export const Info = ({ msg }: { msg: string | null }) => (msg ? <div role="status" className="rounded-xl border border-ok/40 bg-ok/10 p-2 text-xs text-ok">✓ {msg}</div> : null);
-export const Empty = ({ children }: { children: ReactNode }) => <p className="p-4 text-center text-muted">{children}</p>;
+export const Info = ({ msg }: { msg: string | null }) =>
+  msg ? <div role="status" className="flex items-start gap-2 rounded-xl border border-primary/30 bg-primary-soft p-3 text-sm text-primary-dark"><Icon name="check" className="mt-0.5 h-4 w-4 shrink-0" /><span>{msg}</span></div> : null;
+/** Dashed empty card, as on the website. */
+export const Empty = ({ children }: { children: ReactNode }) => (
+  <div className="flex flex-col items-center gap-2 rounded-3xl border border-dashed border-line bg-sunken py-12 text-center"><p className="text-sm text-muted">{children}</p></div>
+);
 
 export function Field({ label, id, children }: { label: string; id: string; children: ReactNode }) {
   return <div><label className="label" htmlFor={id}>{label}</label>{children}</div>;
@@ -46,8 +65,8 @@ export function Field({ label, id, children }: { label: string; id: string; chil
 
 export function Confirm({ text, onYes, onNo, yesLabel = 'Lanjutkan' }: { text: string; onYes: () => void; onNo: () => void; yesLabel?: string }) {
   return (
-    <div role="alertdialog" aria-label="Konfirmasi" className="card space-y-2 border-warn/50">
-      <p>{text}</p>
+    <div role="alertdialog" aria-label="Konfirmasi" className="space-y-3 rounded-2xl border border-warn bg-warn-soft p-4">
+      <p className="text-sm text-ink">{text}</p>
       <div className="flex gap-2"><button className="btn btn-primary btn-sm" onClick={onYes}>{yesLabel}</button><button className="btn btn-sm" onClick={onNo}>Batal</button></div>
     </div>
   );
@@ -81,12 +100,18 @@ export function useBusy() {
   return { busy, run };
 }
 
-export function Header({ title, onBack, right }: { title: string; onBack?: () => void; right?: ReactNode }) {
+/** Screen header = website PageHeader (26px semibold title, muted sub, actions right). Also a window drag region. */
+export function Header({ title, sub, onBack, right }: { title: string; sub?: string; onBack?: () => void; right?: ReactNode }) {
   return (
-    <header data-tauri-drag-region className="flex items-center gap-2 border-b border-line bg-surface px-3 py-2">
-      {onBack && <button className="btn btn-sm" onClick={onBack} aria-label="Kembali">←</button>}
-      <h1 data-tauri-drag-region className="flex-1 truncate text-sm font-semibold">{title}</h1>
-      {right}
+    <header data-tauri-drag-region className="mb-6 flex flex-none flex-wrap items-start justify-between gap-4">
+      <div data-tauri-drag-region className="flex min-w-0 items-start gap-3">
+        {onBack && <button className="btn btn-icon mt-0.5 shrink-0" onClick={onBack} aria-label="Kembali"><Icon name="left" className="h-5 w-5" /></button>}
+        <div data-tauri-drag-region className="min-w-0">
+          <h1 data-tauri-drag-region className="truncate text-[26px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
+          {sub && <p className="mt-1 text-sm leading-6 text-muted">{sub}</p>}
+        </div>
+      </div>
+      {right && <div className="shrink-0">{right}</div>}
     </header>
   );
 }

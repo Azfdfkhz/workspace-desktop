@@ -1,0 +1,137 @@
+/* ═══════════════════════════════════════════════════════════════════════════════
+   Teamspace design tokens — SINGLE SOURCE OF TRUTH for every Desktop surface
+   (main panel, auth card, Dynamic Island, Floating Bubble).
+
+   Blocks 1–2 are GENERATED VERBATIM from the website (team-workspace/src/app/globals.css,
+   `:root` and `:root[data-theme='dark']`). Do not hand-edit them: run
+       node tools/ui-verify/token-parity.mjs <path-to>/team-workspace/src/app/globals.css
+   to prove they still match. Colors are "R G B" triples so Tailwind and CSS can use
+   rgb(var(--token) / alpha), exactly like the website.
+
+   The Desktop sets <html data-theme="light|dark"> itself (App.tsx / bubble.ts), so the
+   website's `prefers-color-scheme` fallback block is intentionally not duplicated here.
+   ═══════════════════════════════════════════════════════════════════════════════ */
+
+/* Poppins — same family as the website. The website loads it through next/font (Google);
+   the Desktop CSP is `default-src 'self'`, so the four weights it uses are bundled locally. */
+@font-face { font-family: 'Poppins'; font-weight: 400; font-style: normal; font-display: swap; src: url('/fonts/poppins-400.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-weight: 500; font-style: normal; font-display: swap; src: url('/fonts/poppins-500.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-weight: 600; font-style: normal; font-display: swap; src: url('/fonts/poppins-600.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-weight: 700; font-style: normal; font-display: swap; src: url('/fonts/poppins-700.woff2') format('woff2'); }
+
+/* 1) Light theme (website default) */
+:root {
+  color-scheme: light;
+  /* — Foundations (sesuai gambar palet) — */
+  --canvas: 241 243 240;          /* #F1F3F0 */
+  --surface: 255 255 255;         /* #FFFFFF */
+  --sunken: 245 246 244;          /* #F5F6F4 */
+  --line: 230 233 229;            /* #E6E9E5 */
+  --ink: 22 48 43;                /* #16302B */
+  --muted: 107 123 117;           /* #6B7B75 */
+  --primary: 31 138 112;          /* #1F8A70 */
+  --primary-dark: 20 89 74;       /* #14594A */
+  --primary-soft: 221 243 234;    /* #DDF3EA */
+  --forest: 29 75 64;             /* #1D4B40 */
+  --hero-a: 191 235 221;          /* #BFEBDD */
+  --hero-b: 232 248 240;          /* #E8F8F0 */
+  --on-primary: 255 255 255;      /* #FFFFFF */
+  --ok: 46 139 87;                /* #2E8B57 */
+  --ok-soft: 225 243 232;         /* #E1F3E8 */
+  --warn: 185 116 15;             /* #B9740F */
+  --warn-soft: 251 239 214;       /* #FBEFD6 */
+  --bad: 200 72 62;               /* #C8483E */
+  --bad-soft: 251 230 227;        /* #FBE6E3 */
+  --info: 76 111 224;             /* #4C6FE0 */
+  --info-soft: 228 234 252;       /* #E4EAFC */
+  /* — Tambahan yang terukur dari desain halaman — */
+  --primary-deep: 29 115 90;      /* #1D735A  tombol utama */
+  --faint: 148 163 184;           /* #94A3B8  label bagian, placeholder, subjudul */
+  --peach: 254 215 170;           /* #FED7AA  avatar pojok kanan atas */
+  --peach-ink: 154 52 18;         /* #9A3412 */
+  /* — Nama lama (dipakai halaman lain) — nilainya ikut palet baru — */
+  --primary-hover: 20 89 74;
+  --primary-press: 29 75 64;
+  --primary-light: 221 243 234;
+  --line-strong: 208 214 209;
+  --bad-line: 244 200 195;
+  --neutral-soft: 245 246 244;
+  --skeleton: 224 229 225;
+  /* — Ilustrasi (HeroArt) — */
+  --art-1: 197 235 221;
+  --art-2: 163 222 199;
+  --art-3: 112 196 163;
+  --art-4: 63 161 126;
+  --art-5: 27 76 62;
+  --art-6: 43 125 101;
+  --art-sun: 232 247 240;
+  --blue: 59 108 220; --blue-soft: 230 238 254;
+  --purple: 139 79 216; --purple-soft: 241 230 253;
+  --indigo: 79 70 229; --indigo-soft: 233 233 252;
+}
+
+/* 2) Dark theme (website `data-theme='dark'`) */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: 15 33 29;
+  --surface: 22 48 43;
+  --sunken: 27 60 52;
+  --line: 29 75 64;
+  --ink: 241 243 240;
+  --muted: 160 184 175;
+  --primary: 31 138 112;
+  --primary-dark: 191 235 221;
+  --primary-soft: 20 89 74;
+  --forest: 29 75 64;
+  --hero-a: 29 75 64;
+  --hero-b: 20 89 74;
+  --on-primary: 255 255 255;
+  --ok: 80 186 126;
+  --ok-soft: 24 66 50;
+  --warn: 224 164 70;
+  --warn-soft: 66 52 24;
+  --bad: 232 124 112;
+  --bad-soft: 70 36 34;
+  --info: 138 160 240;
+  --info-soft: 32 46 92;
+  --primary-deep: 31 138 112;
+  --faint: 128 160 150;
+  --peach: 254 215 170;
+  --peach-ink: 154 52 18;
+  --primary-hover: 29 75 64;
+  --primary-press: 29 75 64;
+  --primary-light: 20 89 74;
+  --line-strong: 40 100 85;
+  --bad-line: 110 52 48;
+  --neutral-soft: 27 60 52;
+  --skeleton: 33 70 61;
+  --art-1: 29 75 64;
+  --art-2: 20 89 74;
+  --art-3: 31 110 90;
+  --art-4: 31 138 112;
+  --art-5: 15 33 29;
+  --art-6: 24 100 80;
+  --art-sun: 191 235 221;
+  --blue: 125 160 240; --blue-soft: 31 39 61;
+  --purple: 176 140 232; --purple-soft: 43 33 58;
+  --indigo: 150 150 240; --indigo-soft: 36 36 62;
+}
+
+/* ───────────────────────────────────────────────────────────────────────────────
+   3) Desktop-only additions. These do NOT redefine any website token; they only
+      give the always-dark Dynamic Island / Floating Bubble capsule a fixed palette
+      assembled from the website's own DARK-theme values, so the capsule stays dark
+      (like a hardware island) in both themes.
+   ─────────────────────────────────────────────────────────────────────────────── */
+:root {
+  --font-sans: 'Poppins', ui-sans-serif, system-ui, 'Segoe UI', Ubuntu, Cantarell, sans-serif;
+  --shadow-card: 0 1px 2px rgb(22 48 43 / 0.04), 0 6px 20px rgb(22 48 43 / 0.04);   /* website tailwind boxShadow.card */
+  --shadow-float: 0 18px 44px rgb(22 48 43 / 0.22), 0 2px 6px rgb(22 48 43 / 0.10);  /* floating windows (auth card, island) */
+  /* capsule (idle pill, orb tooltip, media control): website dark `surface` + dark text/accents */
+  --capsule: 22 48 43;            /* = dark surface  #16302B */
+  --capsule-line: 29 75 64;       /* = dark line / forest #1D4B40 */
+  --capsule-ink: 241 243 240;     /* = dark ink      #F1F3F0 */
+  --capsule-muted: 160 184 175;   /* = dark muted    #A0B8AF */
+  --capsule-bad: 232 124 112;     /* = dark bad      #E87C70 */
+  --capsule-ok: 191 235 221;      /* = hero-a        #BFEBDD */
+}

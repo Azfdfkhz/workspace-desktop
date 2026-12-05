@@ -177,6 +177,9 @@ describe('Dynamic Island & Floating Bubble (bubble.ts)', () => {
       createElement: (tag: string) => new MockEl(tag),
       fonts: { ready: Promise.resolve() },
       activeElement: null,
+      // bubble.ts applies the theme on <html data-theme>; the hand-rolled DOM mock never had one (pre-existing failure).
+      documentElement: { dataset: {} as Record<string, string> },
+      body: new MockEl('body'),
     };
     g.getComputedStyle = (el: MockEl) => ({
       width: el.style.width || '156px',

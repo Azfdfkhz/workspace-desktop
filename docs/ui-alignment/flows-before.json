@@ -1,0 +1,395 @@
+{
+ "auth: wrong PIN then correct PIN then password login": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "unlock {\"password\":\"111111\"}",
+   "unlock {\"password\":\"123456\"}",
+   "ws_login_password {\"email\":\"rina@studio.id\",\"password\":\"rahasia\"}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/workspaces\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}"
+  ]
+ },
+ "auth: OTP login": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "ws_otp_send {\"email\":\"rina@studio.id\"}",
+   "ws_otp_verify {\"email\":\"rina@studio.id\",\"token\":\"123456\"}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/workspaces\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}"
+  ]
+ },
+ "auth: workspace picker → continue": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "ws_login_password {\"email\":\"a@b.id\",\"password\":\"x\"}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/workspaces\",\"body\":null}",
+   "api_request {\"method\":\"POST\",\"path\":\"/api/desktop/workspaces/select\",\"body\":{\"workspace_id\":\"w2\"}}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}"
+  ]
+ },
+ "auth: first-run setup wizard (server → PIN → recovery → shortcut)": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "check_server {\"url\":\"https://workspace.studio.id\"}",
+   "setup_create_password {\"serverUrl\":\"https://workspace.studio.id\",\"server_url\":\"https://workspace.studio.id\",\"password\":\"482915\"}"
+  ]
+ },
+ "nav: every top-level screen reachable": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=20&offset=0\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=30\",\"body\":null}"
+  ]
+ },
+ "task: change status + cancel confirm": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=20&offset=0\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t1\",\"body\":null}",
+   "api_request {\"method\":\"PATCH\",\"path\":\"/api/desktop/tasks/t1/status\",\"body\":{\"to\":\"in_progress\"}}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t1\",\"body\":null}",
+   "api_request {\"method\":\"PATCH\",\"path\":\"/api/desktop/tasks/t1/status\",\"body\":{\"to\":\"cancelled\"}}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t1\",\"body\":null}"
+  ]
+ },
+ "task: toggle checklist + post comment": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=20&offset=0\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t1\",\"body\":null}",
+   "api_request {\"method\":\"PATCH\",\"path\":\"/api/desktop/tasks/t1/checklist/c2\",\"body\":{\"done\":true}}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t1\",\"body\":null}",
+   "api_request {\"method\":\"POST\",\"path\":\"/api/desktop/tasks/t1/comments\",\"body\":{\"body\":\"Siap, segera saya perbaiki.\"}}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t1\",\"body\":null}"
+  ]
+ },
+ "task: reviewer approves": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=20&offset=0\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t3\",\"body\":null}",
+   "api_request {\"method\":\"POST\",\"path\":\"/api/desktop/tasks/t3/review\",\"body\":{\"submission_id\":\"s1\",\"decision\":\"approved\",\"feedback\":\"Sudah bagus.\"}}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t3\",\"body\":null}"
+  ]
+ },
+ "task: reviewer requests revision": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=20&offset=0\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t3\",\"body\":null}",
+   "api_request {\"method\":\"POST\",\"path\":\"/api/desktop/tasks/t3/review\",\"body\":{\"submission_id\":\"s1\",\"decision\":\"revision_requested\",\"feedback\":\"Kontras judul kurang.\"}}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t3\",\"body\":null}"
+  ]
+ },
+ "task: submit work (pick file → upload → submission)": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=20&offset=0\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t2\",\"body\":null}",
+   "pick_file {}",
+   "upload_file {\"taskId\":\"t2\",\"task_id\":\"t2\",\"path\":\"/home/rina/Dokumen/poster-final.pdf\"}",
+   "api_request {\"method\":\"POST\",\"path\":\"/api/desktop/submissions\",\"body\":{\"task_id\":\"t2\",\"message\":\"Mohon dicek.\",\"version_ids\":[\"v1\"]}}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t2\",\"body\":null}"
+  ]
+ },
+ "task: list search + status filter + scope tab": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=20&offset=0\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&q=poster&limit=20&offset=0\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=all&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&q=poster&limit=20&offset=0\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=all&status=completed&q=poster&limit=20&offset=0\",\"body\":null}"
+  ]
+ },
+ "task: create new task": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/meta\",\"body\":null}",
+   "api_request {\"method\":\"POST\",\"path\":\"/api/desktop/tasks\",\"body\":{\"title\":\"Siapkan materi rapat\",\"description\":\"Agenda dan slide.\",\"priority\":\"high\",\"assignee_ids\":[\"u2\"],\"checklist\":[\"Slide\",\"Agenda\"]}}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t-new\",\"body\":null}"
+  ]
+ },
+ "notifications: open item + mark all read": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=30\",\"body\":null}",
+   "api_request {\"method\":\"PATCH\",\"path\":\"/api/desktop/notifications/n2/read\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=30\",\"body\":null}",
+   "api_request {\"method\":\"POST\",\"path\":\"/api/desktop/notifications/read-all\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=30\",\"body\":null}"
+  ]
+ },
+ "settings: theme → dark": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "save_settings {\"patch\":{\"theme\":\"dark\"}}"
+  ]
+ },
+ "settings: general toggles": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "save_settings {\"patch\":{\"bubble_visible\":false}}",
+   "save_settings {\"patch\":{\"start_expanded\":true}}",
+   "save_settings {\"patch\":{\"notif_show_detail\":false}}"
+  ]
+ },
+ "settings: island prefs (toggles + sliders + selects)": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "save_settings {\"patch\":{\"island\":{\"stealth\":true}}}",
+   "save_settings {\"patch\":{\"island\":{\"always_on_top\":false}}}",
+   "save_settings {\"patch\":{\"window\":{\"snap_enabled\":false}}}",
+   "save_settings {\"patch\":{\"island\":{\"expanded_width\":700}}}",
+   "save_settings {\"patch\":{\"island\":{\"display_mode\":\"bubble\"}}}"
+  ]
+ },
+ "settings: shortcuts save + test": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "test_shortcut {\"key\":\"Ctrl+Home\"}",
+   "set_shortcuts {\"shortcuts\":{\"toggle\":{\"key\":\"Ctrl+Home\",\"enabled\":true},\"quick_create\":{\"key\":\"Ctrl+Shift+N\",\"enabled\":true},\"lock\":{\"key\":\"Ctrl+Shift+L\",\"enabled\":true},\"open_app\":{\"key\":\"Ctrl+Shift+O\",\"enabled\":false},\"close_floating\":{\"key\":\"Ctrl+Shift+W\",\"enabled\":false}}}"
+  ]
+ },
+ "settings: security (lock confirm, change PIN)": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "lock_now {}"
+  ]
+ },
+ "settings: change PIN form": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "change_password {\"current\":\"123456\",\"newPassword\":\"482915\",\"new_password\":\"482915\"}"
+  ]
+ },
+ "settings: troubleshooting (diagnostics, reconnect, cache confirm)": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "app_version {}",
+   "run_diagnostics {}",
+   "reconnect_backend {}",
+   "clear_cache {}"
+  ]
+ },
+ "chrome: open web, window minimize/close, Escape": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "open_web {\"path\":null}",
+   "panel_minimize {}",
+   "panel_close {}",
+   "panel_close {}"
+  ]
+ },
+ "task: Open in Workspace deep link": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=20&offset=0\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t1\",\"body\":null}",
+   "open_web {\"path\":\"/tasks/t1\"}"
+  ]
+ },
+ "dashboard: row action + Lihat semua + stat card navigation": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=20&offset=0\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=5\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=3\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t2\",\"body\":null}"
+  ]
+ },
+ "island: hover peek → task tab → open row": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "get_settings {}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?unread=1&limit=10\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=12\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=50\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t1\",\"body\":null}"
+  ]
+ },
+ "island: peek → notifications tab → open": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "get_settings {}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?unread=1&limit=10\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?limit=6\",\"body\":null}",
+   "panel_open {\"view\":\"notifications\"}"
+  ]
+ },
+ "island: peek → open app button": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "get_settings {}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?unread=1&limit=10\",\"body\":null}",
+   "panel_open {}"
+  ]
+ },
+ "island: overdue pill action": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "get_settings {}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?unread=1&limit=10\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=50\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=50\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t1\",\"body\":null}"
+  ]
+ },
+ "island center: open, create task, view detail, toggle checklist, comment": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "get_settings {}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?unread=1&limit=10\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=50\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t1\",\"body\":null}",
+   "api_request {\"method\":\"PATCH\",\"path\":\"/api/desktop/tasks/t1/checklist/c1\",\"body\":{\"done\":false}}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t1\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/meta\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/sheets\",\"body\":null}"
+  ]
+ },
+ "island center: new-task form submit": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "get_settings {}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?unread=1&limit=10\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=50\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/meta\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/sheets\",\"body\":null}",
+   "api_request {\"method\":\"POST\",\"path\":\"/api/desktop/tasks\",\"body\":{\"title\":\"Tugas dari island\",\"priority\":\"medium\",\"assignee_ids\":[],\"checklist\":[]}}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks/t-new\",\"body\":null}"
+  ]
+ },
+ "island center: activity tab loads": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "get_settings {}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?unread=1&limit=10\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/tasks?scope=mine&status=not_started%2Ctodo%2Cin_progress%2Cin_review%2Crevision&limit=50\",\"body\":null}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/activities?limit=20\",\"body\":null}"
+  ]
+ },
+ "bubble: orb → menu → tasks / notifications / settings": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "get_settings {}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?unread=1&limit=10\",\"body\":null}",
+   "panel_open {\"view\":\"tasks\"}",
+   "panel_open {\"view\":\"notifications\"}",
+   "panel_open {\"view\":\"settings\"}"
+  ]
+ },
+ "bubble: more → notes persists text, tools → new task / lock / hide": {
+  "ok": true,
+  "failure": null,
+  "jsErrors": [],
+  "calls": [
+   "get_settings {}",
+   "api_request {\"method\":\"GET\",\"path\":\"/api/desktop/notifications?unread=1&limit=10\",\"body\":null}",
+   "lock_now {}"
+  ]
+ }
+}

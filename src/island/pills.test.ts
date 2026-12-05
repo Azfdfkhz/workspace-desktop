@@ -35,6 +35,11 @@ describe('island pills', () => {
   it('badges and idle text', () => {
     expect(taskBadge({ status: 'revision', overdue: false })).toEqual({ text: 'Revisi', tone: 'bad' });
     expect(taskBadge({ status: 'in_progress', overdue: true }).text).toBe('Terlambat');
+    // same labels/tones as the website STATUS map (team-workspace/src/components/ui.tsx)
+    expect(taskBadge({ status: 'in_progress', overdue: false })).toEqual({ text: 'Dikerjakan', tone: 'ok' });
+    expect(taskBadge({ status: 'in_review', overdue: false })).toEqual({ text: 'Direview', tone: 'warn' });
+    expect(taskBadge({ status: 'todo', overdue: false })).toEqual({ text: 'To do', tone: '' });
+    expect(taskBadge({ status: 'not_started', overdue: false })).toEqual({ text: 'Belum mulai', tone: '' });
     expect(idleText({ active: 3, overdue: 1, inReview: 1, revision: 0, offline: false })).toEqual({ title: '3 task aktif', parts: [{ text: '1 terlambat', bad: true }, { text: '1 direview' }] });
     expect(idleText({ active: 0, overdue: 0, inReview: 0, revision: 0, offline: false }).parts[0]!.text).toBe('Semua beres');
   });

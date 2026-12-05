@@ -70,13 +70,13 @@ export function notifPill(n: Pick<Notif, 'id' | 'event_type' | 'title' | 'resour
   return { id: `n:${n.id}`, kind: 'generic', tone: 'blue', icon: 'bell', title: n.title, caption: 'Notifikasi baru', action: { label: 'Buka', style: 'gray', to: 'notifications' }, persist: false };
 }
 
-/** Row badge for the hover preview's Task tab: Revisi (red) · Dikerjakan (blue) · Direview (amber) · others neutral. */
+/** Row badge for the hover preview's Task tab — same colors/labels as the website STATUS map: Revisi (red) · Dikerjakan (green) · Direview (amber) · Selesai (ok) · others neutral. */
 export function taskBadge(t: Pick<TaskSummary, 'status' | 'overdue'>): { text: string; tone: 'bad' | 'info' | 'warn' | 'ok' | '' } {
   if (t.overdue) return { text: 'Terlambat', tone: 'bad' };
   const m: Record<Status, { text: string; tone: 'bad' | 'info' | 'warn' | 'ok' | '' }> = {
-    revision: { text: 'Revisi', tone: 'bad' }, in_progress: { text: 'Dikerjakan', tone: 'info' }, in_review: { text: 'Direview', tone: 'warn' },
-    not_started: { text: 'Ditugaskan', tone: 'ok' }, todo: { text: 'Ditugaskan', tone: 'ok' },
-    completed: { text: 'Selesai', tone: 'ok' }, cancelled: { text: 'Batal', tone: '' },
+    revision: { text: 'Revisi', tone: 'bad' }, in_progress: { text: 'Dikerjakan', tone: 'ok' }, in_review: { text: 'Direview', tone: 'warn' },
+    not_started: { text: 'Belum mulai', tone: '' }, todo: { text: 'To do', tone: '' },
+    completed: { text: 'Selesai', tone: 'ok' }, cancelled: { text: 'Dibatalkan', tone: '' },
   };
   return m[t.status];
 }

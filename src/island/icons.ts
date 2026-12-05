@@ -37,20 +37,18 @@ export const fill = {
   pause: '<rect x="6" y="4.5" width="4.4" height="15" rx="1.4" fill="currentColor"/><rect x="13.6" y="4.5" width="4.4" height="15" rx="1.4" fill="currentColor"/>',
   grid: '<rect x="3.2" y="3.2" width="7.6" height="7.6" rx="2.2" fill="currentColor"/><rect x="13.2" y="3.2" width="7.6" height="7.6" rx="2.2" fill="currentColor"/><rect x="3.2" y="13.2" width="7.6" height="7.6" rx="2.2" fill="currentColor"/><rect x="13.2" y="13.2" width="7.6" height="7.6" rx="2.2" fill="currentColor"/>',
   // Quick Menu tiles (their own colors, as in the design)
-  files: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6a2 2 0 0 1 1.5.7l1 1.1c.4.4.9.7 1.5.7H18.5A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z" fill="#3B82F6"/>',
-  tools: '<path d="M13.6 2.5 4.8 13.4a.8.8 0 0 0 .62 1.3H10l-1.2 6.4a.5.5 0 0 0 .9.38l8.9-11a.8.8 0 0 0-.62-1.3H13l1.3-6.3a.5.5 0 0 0-.9-.38Z" fill="#F59E0B"/>',
-  media: '<circle cx="12" cy="12" r="10" fill="#1B2420"/><path d="M10 8.2v7.6a.6.6 0 0 0 .9.5l6.2-3.8a.6.6 0 0 0 0-1l-6.2-3.8a.6.6 0 0 0-.9.5Z" fill="#fff"/>',
-  notes: '<path d="M6.5 3h7.2a2 2 0 0 1 1.4.6l3.3 3.3a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" fill="#F5B83D"/><path d="M8 11.5h8M8 14.5h8M8 17.5h5" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>',
+  files: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6a2 2 0 0 1 1.5.7l1 1.1c.4.4.9.7 1.5.7H18.5A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z" style="fill:rgb(var(--blue))"/>',
+  tools: '<path d="M13.6 2.5 4.8 13.4a.8.8 0 0 0 .62 1.3H10l-1.2 6.4a.5.5 0 0 0 .9.38l8.9-11a.8.8 0 0 0-.62-1.3H13l1.3-6.3a.5.5 0 0 0-.9-.38Z" style="fill:rgb(var(--warn))"/>',
+  media: '<circle cx="12" cy="12" r="10" style="fill:rgb(var(--forest))"/><path d="M10 8.2v7.6a.6.6 0 0 0 .9.5l6.2-3.8a.6.6 0 0 0 0-1l-6.2-3.8a.6.6 0 0 0-.9.5Z" fill="#fff"/>',
+  notes: '<path d="M6.5 3h7.2a2 2 0 0 1 1.4.6l3.3 3.3a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" style="fill:rgb(var(--warn))"/><path d="M8 11.5h8M8 14.5h8M8 17.5h5" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>',
   sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><path d="M15 4.5v5M9 14.5v5" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>',
   dots: '<circle cx="5.5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="18.5" cy="12" r="1.7" fill="currentColor"/>',
 };
 
-/** Workspace logo: green bar + green / brown chevron arms. */
+/** Brand mark = website sidebar logo: rounded square in `primary` with a white "T". */
 export const LOGO = `<svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
-<defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5EC48C"/><stop offset="1" stop-color="#2F8F5B"/></linearGradient></defs>
-<rect x="3" y="5" width="8.5" height="30" rx="4.25" fill="url(#lg)"/>
-<path d="M17.5 19.2 29.6 6.4" stroke="#3FA56F" stroke-width="8.2" stroke-linecap="round" fill="none"/>
-<path d="M17.8 21.6 29.4 34" stroke="#8A5A3B" stroke-width="8.2" stroke-linecap="round" fill="none"/>
+<rect width="40" height="40" rx="11" style="fill:rgb(var(--primary))"/>
+<path d="M11.5 12.5h17M20 12.5v16" stroke="rgb(var(--on-primary))" stroke-width="4.4" stroke-linecap="round" fill="none"/>
 </svg>`;
 
 export function svgIcon(inner: string, size: number, cls = '', stroke = 2): HTMLElement {

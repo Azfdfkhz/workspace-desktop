@@ -3,18 +3,16 @@ import { ipc, toErr, errMsg, type Me, type Profile, type Role, type Settings, ty
 import { ErrorBox, Field, Info, PinInput, useBusy, Confirm } from '../ui';
 import { pinError } from '../lib/pin';
 import { ShortcutEditor } from './misc';
+import HeroArt from '../components/HeroArt';
+import Icon from '../components/Icon';
 
 /* ───────────────────────── shared landscape shell (design sheet "PIN & Pilih Workspace — Desktop") ───────────────────────── */
 const BAR_H = 44;
 const BODY_MIN = 396; // card min-height 440 - title bar: fits 1366x768
 
-const LogoK = ({ size = 34 }: { size?: number }) => (
-  <svg aria-hidden width={size} height={size} viewBox="0 0 40 40">
-    <defs><linearGradient id="au-lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#5EC48C" /><stop offset="1" stopColor="#2F8F5B" /></linearGradient></defs>
-    <rect x="3" y="5" width="8.5" height="30" rx="4.25" fill="url(#au-lg)" />
-    <path d="M17.5 19.2 29.6 6.4" stroke="#3FA56F" strokeWidth="8.2" strokeLinecap="round" fill="none" />
-    <path d="M17.8 21.6 29.4 34" stroke="#8A5A3B" strokeWidth="8.2" strokeLinecap="round" fill="none" />
-  </svg>
+/** Website brand mark: rounded square, primary fill, "T". */
+const Mark = ({ size = 40 }: { size?: number }) => (
+  <span aria-hidden className="flex shrink-0 items-center justify-center rounded-xl bg-primary font-bold text-on-primary" style={{ width: size, height: size, fontSize: size * 0.5 }}>T</span>
 );
 const Svg = ({ d, size = 18, fill }: { d: ReactNode; size?: number; fill?: boolean }) => (
   <svg aria-hidden width={size} height={size} viewBox="0 0 24 24" fill={fill ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{d}</svg>
@@ -56,14 +54,15 @@ function Shell({ title, side, children }: { title: string; side?: ReactNode | fa
         <header className="au-bar" data-tauri-drag-region>
           <h1 data-tauri-drag-region>{title}</h1>
           <div className="au-bar-ctl">
-            <button type="button" className="au-ctl" aria-label="Minimize" title="Minimize" onClick={() => ipc.panelMinimize().catch(() => {})}>−</button>
-            <button type="button" className="au-ctl close" aria-label="Tutup" title="Tutup" onClick={() => ipc.panelClose().catch(() => {})}>×</button>
+            <button type="button" className="win-btn" aria-label="Minimize" title="Minimize" onClick={() => ipc.panelMinimize().catch(() => {})}><Icon name="minus" className="h-4 w-4" /></button>
+            <button type="button" className="win-btn close" aria-label="Tutup" title="Tutup" onClick={() => ipc.panelClose().catch(() => {})}><Icon name="close" className="h-4 w-4" /></button>
           </div>
         </header>
         <div className="au-body">
           {side !== false && (
             <aside className="au-side">
-              <div className="au-brand"><LogoK /><strong>Workspace</strong></div>
+              <HeroArt variant="card" className="au-art" />
+              <div className="au-brand"><Mark /><strong>Teamspace</strong></div>
               <div className="au-grow" />
               {side}
             </aside>
