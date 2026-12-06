@@ -53,7 +53,7 @@ export type Profile = { display_name: string; email: string; workspace_name: str
 /** GET /api/desktop/workspaces item (see CONTRACT: optional endpoint; the picker is skipped when it is missing or has <= 1 item). */
 export type WorkspaceItem = { id: string; name: string; role: Role; member_count: number; stats?: { open: number; revision: number; unread: number } };
 export type WorkspaceList = { items: WorkspaceItem[]; current_id?: string };
-export type View = 'home' | 'focus' | 'overview' | 'history' | 'spreadsheet' | 'insights' | 'prefs' | 'tasks' | 'create' | 'notifications' | 'settings' | 'task';
+export type View = 'home' | 'focus' | 'overview' | 'history' | 'spreadsheet' | 'insights' | 'prefs' | 'tasks' | 'calendar' | 'activity' | 'create' | 'notifications' | 'settings' | 'task';
 export type NavTarget = { view: View; id?: string };
 export type DiagItem = { name: string; status: 'ok' | 'warn' | 'fail'; detail: string };
 

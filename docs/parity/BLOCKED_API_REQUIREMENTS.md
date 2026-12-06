@@ -1,0 +1,14 @@
+# Blocked features: exact API dependencies
+
+Each item names the operation, data, authorization and the integration dependency. Nothing here is implemented; no data is faked. The web route files (or their documentation) are needed to confirm paths and shapes; paths below are placeholders for the operation, not claimed endpoints.
+
+1. **Dashboard weekly counter** – read: count of tasks completed this week (WIB, Monday start) for the user (member) or workspace (leader/mgmt, per web rule). Auth: Bearer, RLS. Dependency: field on `GET me` stats or a stats read; web's exact definition.
+2. **Task list filters** – read: `GET tasks` filtered by priority, project, assignee, overdue, optional due-date range. Auth: scope rules as today. Dependency: confirm which query params the existing route already accepts.
+3. **Submission & review history** – read: all submissions with attachments and all reviews for a task. Auth: task visibility. Dependency: field on `GET tasks/:id` or a history route.
+4. **Projects** – read: list with details and task counts; create/edit (leader/mgmt); task-by-project query. Dependency: web project routes and role rules.
+5. **Documents** – read: documents list (Docs/Sheets), folders tree and contents, document metadata/viewer URL or content, spreadsheet table data, Input & Output; write: register/create document, folder CRUD, permissions; read: Drive connection status. Auth: Drive model of the web (workspace connection, per-document permissions). Dependency: web Documents routes; viewer approach (embedded Google view vs API data) decided by web.
+6. **Team** – read: members, roles, custom roles, permissions, invitations, status; write: invite, change role, edit permissions, suspend, transfer ownership. Auth: owner/leader only, enforced by RLS/RPC. Dependency: web team routes.
+7. **Web-synced settings / Preferences** – read/write: user and workspace preferences (appearance, notifications, workspace, security, Calm preferences). Dependency: web settings routes and their schema.
+8. **Time analytics** (Overview, Work History, Time Spreadsheet, Insights, export) – read: sessions by date range (day/week/month) with focus/break duration and task/project; delete own incorrect session; aggregates (average focus, frequency, daily focus/break, historical reference with the web's minimum-data rule); export. Auth: own records only (private RLS), no cross-member comparison. Dependency: extend/confirm `timer/sessions` range params, or web routes for history; web calculation rules so numbers match.
+9. **Break Reminder** – DESIGN available; behavior must reuse timer `break`/`pause`; dependency: web's reminder rule values (read from `timer` `rules` if present).
+10. **Undocumented but used**: `GET workspaces`, `POST workspaces/select` – document request/response in CONTRACT.md.

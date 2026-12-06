@@ -4,6 +4,9 @@ import { Setup, Lock, WorkspaceLogin, WorkspacePicker } from './screens/auth';
 import FocusWorkspace from './screens/focus';
 import { Home, TaskList, TaskDetailView, CreateTask, clearListCache } from './screens/tasks';
 import { Notifications, SettingsScreen } from './screens/misc';
+import { ActivityScreen } from './screens/activity';
+import { CalendarScreen } from './screens/calendar';
+import { WorkspaceSwitcher } from './components/WorkspaceSwitcher';
 import { Empty, Header, Spinner, clearAsyncCache } from './ui';
 import { SnapIndicator } from './components/SnapIndicator';
 import Icon from './components/Icon';
@@ -11,7 +14,7 @@ import { initials as ini } from './lib/format';
 
 // Nav vocabulary follows the Calm design sheets: "Workspace" group (Beranda / Tugas / Notifikasi) and "Focus & Productivity".
 type NavItem = { view: View; label: string; icon: string };
-const MAIN: NavItem[] = [{ view: 'home', label: 'Beranda', icon: 'home' }, { view: 'tasks', label: 'Tugas', icon: 'tasks' }, { view: 'notifications', label: 'Notifikasi', icon: 'bell' }];
+const MAIN: NavItem[] = [{ view: 'home', label: 'Beranda', icon: 'home' }, { view: 'tasks', label: 'Tugas', icon: 'tasks' }, { view: 'calendar', label: 'Kalender', icon: 'calendar' }, { view: 'activity', label: 'Aktivitas', icon: 'activity' }, { view: 'notifications', label: 'Notifikasi', icon: 'bell' }];
 const FOCUS: NavItem[] = [
   { view: 'overview', label: 'Overview', icon: 'dashboard' }, { view: 'focus', label: 'Focus Workspace', icon: 'clock' }, { view: 'history', label: 'Work History', icon: 'history' },
   { view: 'spreadsheet', label: 'Time Spreadsheet', icon: 'table' }, { view: 'insights', label: 'Insights', icon: 'chart' }, { view: 'prefs', label: 'Preferences', icon: 'sliders' },
@@ -144,9 +147,14 @@ export default function App() {
       </header>
       <div className="app-body">
         <aside className="app-sidebar">
-          <div data-rail="hide" className="ws-card">
-            <span aria-hidden className="avatar-sage h-9 w-9 !rounded-lg text-xs">{ini(me.workspace.name)}</span>
-            <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold leading-tight text-ink">{me.workspace.name}</p><p className="truncate text-[11px] leading-tight text-muted">{roleLabel}</p></div>
+          <div data-rail="hide" className="mb-3">
+            <WorkspaceSwitcher me={me} onSwitched={(m) => { clearAsyncCache(); clearListCache(); setStack([]); setNav({ view: 'home' }); setMe(m); }}>
+              <span className="ws-card !mb-0">
+                <span aria-hidden className="avatar-sage h-9 w-9 !rounded-lg text-xs">{ini(me.workspace.name)}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold leading-tight text-ink">{me.workspace.name}</span><span className="block truncate text-[11px] leading-tight text-muted">{roleLabel}</span></span>
+                <Icon name="chevron" className="h-4 w-4 shrink-0 text-muted" />
+              </span>
+            </WorkspaceSwitcher>
           </div>
           <p data-rail="hide" className="section-head mb-2 px-3">Workspace</p>
           <nav aria-label="Workspace" className="flex flex-col gap-0.5">{MAIN.map(link)}</nav>
@@ -168,6 +176,8 @@ export default function App() {
           <div className="main-content">
             {nav.view === 'home' && <Home me={me} go={go} onMe={setMe} />}
             {nav.view === 'tasks' && <TaskList me={me} go={go} />}
+            {nav.view === 'calendar' && <CalendarScreen me={me} go={go} />}
+            {nav.view === 'activity' && <ActivityScreen go={go} />}
             {nav.view === 'focus' && <FocusWorkspace />}
             {SOON.has(nav.view) && <ComingSoon title={label(nav.view)} />}
             {nav.view === 'task' && nav.id && <TaskDetailView key={nav.id} id={nav.id} me={me} go={go} onBack={back} />}

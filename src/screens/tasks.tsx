@@ -4,6 +4,7 @@ import { Empty, ErrorBox, Field, Header, Info, PRIORITY_LABEL, Skeleton, Spinner
 import Icon from '../components/Icon';
 import { ago, dueLabel, greeting, inThisWeek, initials } from '../lib/format';
 import { useTimeState } from '../lib/time';
+import { ManageCard } from './taskmanage';
 import { fmtClock, fmtDurLong, sessionSecs, totals } from '../lib/timefmt';
 
 type Go = (view: View, id?: string) => void;
@@ -242,6 +243,7 @@ export function TaskDetailView({ id, me, onBack, go }: { id: string; me: Me; onB
                   <div><dt className="text-xs text-muted">Deadline</dt><dd className={`font-medium ${t.overdue ? 'text-bad' : 'text-ink'}`}>{t.due_at ? dueLabel(t.due_at) : '—'}{t.overdue ? ' · terlambat' : ''}</dd></div>
                   <div><dt className="text-xs text-muted">Project</dt><dd className="font-medium text-ink">{t.project?.name ?? '—'}</dd></div>
                 </dl></section>
+              {me.role !== 'member' && <ManageCard key={`${t.id}.${t.updated_at ?? ''}.${t.checklist.length}`} task={t} onChanged={d.reload} onGone={onBack} />}
               <section className="rounded-3xl bg-sunken p-5" aria-label="Waktu tercatat">
                 <p className="text-xs text-muted">Waktu tercatat hari ini</p>
                 <p className="mt-1 text-2xl font-semibold tabular-nums text-ink" title={tracked !== null ? fmtDurLong(tracked) : undefined}>{tracked !== null ? fmtClock(tracked) : '—'}</p>

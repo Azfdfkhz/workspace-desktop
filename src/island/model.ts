@@ -43,8 +43,8 @@ const qs = (o: Record<string, string | number | undefined>) =>
 const enc = encodeURIComponent;
 
 export const api = {
-  tasks: (scope: 'mine' | 'all', status: string, limit = 50) =>
-    ipc.api<{ items: TaskSummary[]; has_more: boolean }>('GET', `/api/desktop/tasks?${qs({ scope, status, limit })}`),
+  tasks: (scope: 'mine' | 'all', status: string, limit = 50, offset = 0) =>
+    ipc.api<{ items: TaskSummary[]; has_more: boolean }>('GET', `/api/desktop/tasks?${qs({ scope, status, limit, offset: offset || undefined })}`),
   detail: (id: string) => ipc.api<TaskDetail>('GET', `/api/desktop/tasks/${enc(id)}`),
   setStatus: (id: string, to: Status) => ipc.api<{ ok: true; status: Status } & WithWarning>('PATCH', `/api/desktop/tasks/${enc(id)}/status`, { to }),
   review: (id: string, submission_id: string, decision: 'approved' | 'revision_requested', feedback: string) =>
