@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ipc, on, errMsg, type Me, type Notif, type Priority, type Status, type TaskDetail, type TaskSummary, type View } from '../lib/ipc';
-import { Empty, ErrorBox, Field, Header, Info, PRIORITY_LABEL, Spinner, StatusBadge, STATUS_LABEL, fmtDate, fmtSize, useAsync, useBusy, Confirm } from '../ui';
+import { Empty, ErrorBox, Field, Header, Info, PRIORITY_LABEL, Skeleton, Spinner, StatusBadge, STATUS_LABEL, fmtDate, fmtSize, useAsync, useBusy, Confirm } from '../ui';
 import Icon from '../components/Icon';
 import { ago, dueLabel, greeting, inThisWeek, initials } from '../lib/format';
 import { useTimeState } from '../lib/time';
@@ -34,10 +34,10 @@ function TaskRow({ t, onOpen, full = false }: { t: TaskSummary; onOpen: () => vo
 
 /* ---------------- Beranda ---------------- */
 export function Home({ me, go, onMe }: { me: Me; go: Go; onMe: (m: Me) => void }) {
-  const tasks = useAsync(() => ipc.api<{ items: TaskSummary[] }>('GET', `/api/desktop/tasks?${q({ scope: 'mine', status: ACTIVE, limit: 5 })}`), []);
+  const tasks = useAsync(() => ipc.api<{ items: TaskSummary[] }>('GET', `/api/desktop/tasks?${q({ scope: 'mine', status: ACTIVE, limit: 5 })}`), [], 'home.tasks');
   // "Selesai minggu ini": the API has no counter, so count my completed tasks (last 50) updated this WIB week.
-  const done = useAsync(() => ipc.api<{ items: TaskSummary[] }>('GET', `/api/desktop/tasks?${q({ scope: 'mine', status: 'completed', limit: 50 })}`), []);
-  const notifs = useAsync(() => ipc.api<{ items: Notif[] }>('GET', '/api/desktop/notifications?limit=3'), []);
+  const done = useAsync(() => ipc.api<{ items: TaskSummary[] }>('GET', `/api/desktop/tasks?${q({ scope: 'mine', status: 'completed', limit: 50 })}`), [], 'home.done');
+  const notifs = useAsync(() => ipc.api<{ items: Notif[] }>('GET', '/api/desktop/notifications?limit=3'), [], 'home.notifs');
   const time = useTimeState();
   const refreshed = useRef(false);
   useEffect(() => { if (!refreshed.current) { refreshed.current = true; ipc.refreshMe().then(onMe).catch(() => {}); } }, [onMe]);
@@ -74,7 +74,7 @@ export function Home({ me, go, onMe }: { me: Me; go: Go; onMe: (m: Me) => void }
       <div className="mt-4 grid gap-4 pb-2 min-[900px]:grid-cols-[minmax(0,1fr)_270px]">
         <section aria-label="My Tasks" className="card !p-5">
           <div className="mb-1 flex items-center justify-between gap-3 border-b border-line pb-2"><h2 className="text-base font-semibold text-ink">My Tasks</h2><button className="text-sm font-medium text-primary-dark hover:underline" onClick={() => go('tasks')}>Lihat semua</button></div>
-          {tasks.loading ? <Spinner /> : tasks.error ? <ErrorBox msg={tasks.error} onRetry={tasks.reload} /> : items.length === 0 ? <Empty>Tidak ada tugas aktif.</Empty>
+          {tasks.loading ? <Skeleton rows={3} /> : tasks.error ? <ErrorBox msg={tasks.error} onRetry={tasks.reload} /> : items.length === 0 ? <Empty>Tidak ada tugas aktif.</Empty>
             : <ul>{items.slice(0, 5).map((t) => <TaskRow key={t.id} t={t} onOpen={() => go('task', t.id)} />)}</ul>}
         </section>
         <div className="min-w-0 space-y-4">
@@ -100,13 +100,17 @@ export function Home({ me, go, onMe }: { me: Me; go: Go; onMe: (m: Me) => void }
 const FILTERS: { v: string; l: string }[] = [
   { v: ALL, l: 'Semua' }, { v: 'todo,not_started', l: 'To do' }, { v: 'in_progress', l: 'Dikerjakan' }, { v: 'in_review', l: 'Direview' }, { v: 'revision', l: 'Revisi' }, { v: 'completed', l: 'Selesai' },
 ];
+/** Last list per (scope, status, search): reopening Tugas shows it at once and refreshes underneath. */
+const listCache = new Map<string, { items: TaskSummary[]; more: boolean }>();
+const listKey = (scope: string, status: string, search: string) => `${scope}|${status}|${search}`;
+export const clearListCache = () => listCache.clear();
 export function TaskList({ me, go }: { me: Me; go: Go }) {
   const mgr = me.role !== 'member';
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
   const [status, setStatus] = useState(ALL);
   const [search, setSearch] = useState('');
-  const [items, setItems] = useState<TaskSummary[]>([]);
-  const [more, setMore] = useState(false);
+  const [items, setItems] = useState<TaskSummary[]>(() => listCache.get(listKey('mine', ALL, ''))?.items ?? []);
+  const [more, setMore] = useState(() => listCache.get(listKey('mine', ALL, ''))?.more ?? false);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const seq = useRef(0);
@@ -114,7 +118,7 @@ export function TaskList({ me, go }: { me: Me; go: Go }) {
   const load = (offset: number) => {
     const my = ++seq.current; setLoading(true); setErr(null);
     ipc.api<{ items: TaskSummary[]; has_more: boolean }>('GET', `/api/desktop/tasks?${q({ scope, status, q: search.trim() || undefined, limit: 20, offset })}`)
-      .then((r) => { if (my !== seq.current) return; setItems((cur) => (offset ? [...cur, ...r.items] : r.items)); setMore(r.has_more); })
+      .then((r) => { if (my !== seq.current) return; setItems((cur) => { const next = offset ? [...cur, ...r.items] : r.items; listCache.set(listKey(scope, status, search.trim()), { items: next, more: r.has_more }); return next; }); setMore(r.has_more); })
       .catch((e) => { if (my === seq.current) setErr(errMsg(e)); })
       .finally(() => { if (my === seq.current) setLoading(false); });
   };
@@ -135,10 +139,10 @@ export function TaskList({ me, go }: { me: Me; go: Go }) {
         <button key={f.l} aria-pressed={status === f.v} onClick={() => setStatus(f.v)} className="pill">{f.l}</button>))}</div>
       <div className="card scroll min-h-0 flex-1 !p-3">
         <ErrorBox msg={err} onRetry={() => load(0)} />
-        <ul>{items.map((t) => <TaskRow key={t.id} t={t} full onOpen={() => go('task', t.id)} />)}</ul>
-        {loading && <Spinner />}
+        <ul aria-busy={loading}>{items.map((t) => <TaskRow key={t.id} t={t} full onOpen={() => go('task', t.id)} />)}</ul>
+        {loading && items.length === 0 && <Skeleton rows={5} />}
         {!loading && !err && items.length === 0 && <Empty>Tidak ada tugas.</Empty>}
-        {!loading && more && <button className="btn mt-2 w-full" onClick={() => load(items.length)}>Muat lagi</button>}
+        {more && <button className="btn mt-2 w-full" disabled={loading} onClick={() => load(items.length)}>Muat lagi</button>}
       </div>
     </div>
   );
@@ -146,7 +150,7 @@ export function TaskList({ me, go }: { me: Me; go: Go }) {
 
 /* ---------------- Detail Tugas ---------------- */
 export function TaskDetailView({ id, me, onBack, go }: { id: string; me: Me; onBack: () => void; go: Go }) {
-  const d = useAsync(() => ipc.api<TaskDetail>('GET', `/api/desktop/tasks/${id}`), [id]);
+  const d = useAsync(() => ipc.api<TaskDetail>('GET', `/api/desktop/tasks/${id}`), [id], `task.${id}`);
   const time = useTimeState();
   const [submitting, setSubmitting] = useState(false);
   const [menu, setMenu] = useState(false);

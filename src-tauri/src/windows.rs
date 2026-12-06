@@ -213,7 +213,7 @@ pub fn open_panel(app: &AppHandle, nav: Option<(String, Option<String>)>) -> tau
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
-        .transparent(true) // auth screens are a floating card; the dock UI paints its own opaque background
+        .transparent(false) // opaque on purpose: a transparent WebView window re-composites everything on each repaint (flicker on page change/click)
         .visible(false)
         .build()?;
 

@@ -31,4 +31,5 @@
   --i-shadow-sm: var(--shadow-card);
   --i-glow: 0 0 0 3px rgb(var(--primary) / .25), var(--shadow-card);
   --i-ease: cubic-bezier(.22, .61, .36, 1);
+  --i-spring: cubic-bezier(.32, .72, 0, 1); /* iOS-like: fast start, long soft settle (Dynamic Island morph) */
 }

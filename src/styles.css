@@ -14,6 +14,10 @@
 * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
 html, body, #root { width: 100%; height: 100%; min-width: 0; min-height: 0; margin: 0; }
 html { background: rgb(var(--canvas)); font-family: var(--font-sans); }
+/* Click/double-click on chrome must never select text or flash a highlight (reads as a "glitch"); real text stays selectable. */
+button, [role='button'], [role='tab'], .nav-link, .pill, .seg, .badge, .btn, .titlebar, .app-sidebar, label.switch, .chip-pick { -webkit-user-select: none; user-select: none; }
+button { touch-action: manipulation; }
+input, textarea, [contenteditable], .selectable { -webkit-user-select: text; user-select: text; }
 body { @apply bg-canvas text-sm text-ink antialiased font-sans; overflow: hidden; }
 ::selection { background: rgb(var(--primary) / 0.22); }
 input[type='checkbox'] { accent-color: rgb(var(--primary-deep)); }
@@ -30,14 +34,14 @@ input[type='checkbox'] { accent-color: rgb(var(--primary-deep)); }
   /* — identical to website globals.css — */
   .card { @apply rounded-3xl border border-line bg-surface p-5; }
   .btn {
-    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 text-sm font-medium text-ink transition duration-150 hover:bg-sunken hover:border-line-strong active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary;
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 text-sm font-medium text-ink transition-colors duration-150 hover:bg-sunken hover:border-line-strong active:bg-sunken disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary;
   }
   .btn-primary { @apply border-primary-deep bg-primary-deep text-on-primary hover:border-forest hover:bg-forest active:bg-forest; }
   .btn-danger { @apply border-bad-line bg-bad-soft text-bad hover:border-bad hover:bg-bad-soft; }
   .btn-sm { @apply min-h-8 rounded-lg px-3 text-xs; }
   .btn-icon { @apply min-h-9 w-9 rounded-xl p-0; }
   .input {
-    @apply min-h-10 w-full rounded-xl border border-line bg-surface px-3.5 text-sm text-ink transition placeholder:text-muted/70 hover:border-line-strong focus-visible:border-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/30;
+    @apply min-h-10 w-full rounded-xl border border-line bg-surface px-3.5 text-sm text-ink transition-colors placeholder:text-muted/70 hover:border-line-strong focus-visible:border-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/30;
   }
   textarea.input { @apply py-3; }
   .label { @apply mb-1.5 block text-xs font-medium tracking-wide text-muted; }
@@ -58,7 +62,7 @@ input[type='checkbox'] { accent-color: rgb(var(--primary-deep)); }
 .switch:checked::after { transform: translateX(18px); }
 .switch:disabled { opacity: .45; cursor: not-allowed; }
 
-.scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(var(--muted) / .35) transparent; }
+.scroll { overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: rgb(var(--muted) / .35) transparent; }
 .scroll::-webkit-scrollbar { width: 8px; }
 .scroll::-webkit-scrollbar-thumb { background: rgb(var(--muted) / .3); border-radius: 99px; }
 
@@ -105,9 +109,10 @@ input[type='checkbox'] { accent-color: rgb(var(--primary-deep)); }
 
 /* ═══════════ Auth / setup / lock / picker — floating card in a transparent window ═══════════
    Same visual language as the website (surface card, rounded-[28px], hero gradient brand panel, primary-deep CTA). */
-html.auth-mode, html.auth-mode body, html.auth-mode #root { background: transparent; }
+/* The window is opaque now (see windows.rs): a transparent WebView re-composites the whole window on every repaint, which flickers. */
+html.auth-mode, html.auth-mode body, html.auth-mode #root { background: rgb(var(--canvas)); }
 .au-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.au-screen { display: grid; width: 100%; height: 100%; place-items: center; padding: 20px; overflow: hidden; background: transparent; }
+.au-screen { display: grid; width: 100%; height: 100%; place-items: center; padding: 20px; overflow: hidden; background: rgb(var(--canvas)); }
 .au-card { display: flex; flex-direction: column; width: 100%; min-height: 440px; max-height: calc(100vh - 40px); overflow: hidden; border: 1px solid rgb(var(--line)); border-radius: 28px; background: rgb(var(--surface)); color: rgb(var(--ink)); box-shadow: var(--shadow-float); }
 .au-bar { display: flex; flex: none; align-items: center; justify-content: space-between; height: 48px; padding: 0 12px 0 24px; user-select: none; -webkit-user-select: none; }
 .au-bar h1 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0; color: rgb(var(--muted)); }
@@ -211,3 +216,13 @@ html.auth-mode, html.auth-mode body, html.auth-mode #root { background: transpar
 .au-stats b { font-size: 24px; font-weight: 700; line-height: 1; letter-spacing: -.02em; }
 .au-stats span { color: rgb(var(--muted)); font-size: 11px; text-align: center; line-height: 1.25; }
 @media (prefers-reduced-motion: reduce) { .au-pin.err .au-boxes { animation: none; } .au-caret { animation: none; } }
+
+
+/* ═══════════ Motion (calm, GPU-safe) ═══════════
+   Rules that keep it from glitching: screens swap instantly (NO fade-from-0 on mount — that read as a blink on every page change),
+   data is cached across screens so there is no empty/skeleton frame on revisit, and placeholders are static. */
+.skeleton-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.skeleton-list > li { display: flex; flex-direction: column; gap: 8px; padding: 14px 12px; border-bottom: 1px solid rgb(var(--line)); }
+.skeleton-list > li:last-child { border-bottom: 0; }
+.sk { display: block; height: 12px; border-radius: 6px; background: rgb(var(--skeleton)); opacity: .8; }
+.sk-1 { width: 46%; height: 14px; } .sk-2 { width: 28%; }

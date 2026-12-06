@@ -27,7 +27,7 @@ function IdlePrompt({ sinceSec, onPauseAt, onKeep, busy }: { sinceSec: number; o
 function StartForm({ initial, onStart, busy }: { initial?: TimeSession | null; onStart: (taskId: string) => void; busy: boolean }) {
   const [taskId, setTaskId] = useState('');
   // The server only times tasks you are PIC of and that are being worked on (time_start).
-  const tasks = useAsync(() => ipc.api<{ items: TaskSummary[] }>('GET', `/api/desktop/tasks?scope=mine&status=${STARTABLE}&limit=50`), []);
+  const tasks = useAsync(() => ipc.api<{ items: TaskSummary[] }>('GET', `/api/desktop/tasks?scope=mine&status=${STARTABLE}&limit=50`), [], 'focus.tasks');
   const items = tasks.data?.items ?? [];
   return (
     <div className="mx-auto w-full max-w-sm space-y-3 text-left">
@@ -36,8 +36,10 @@ function StartForm({ initial, onStart, busy }: { initial?: TimeSession | null; o
           <Icon name="refresh" className="h-4 w-4" />Lanjutkan: <span className="truncate">{initial.title}</span>
         </button>
       )}
-      {tasks.loading ? <Spinner /> : items.length === 0 ? (
-        <p className="rounded-2xl bg-sunken p-3 text-center text-sm text-muted">{tasks.error ?? 'Tidak ada tugas yang bisa dikerjakan. Timer hanya untuk tugas yang kamu PIC-i.'}</p>
+      {tasks.loading ? <Spinner /> : tasks.error && items.length === 0 ? (
+        <ErrorBox msg={tasks.error} onRetry={tasks.reload} />
+      ) : items.length === 0 ? (
+        <p className="rounded-2xl bg-sunken p-3 text-center text-sm text-muted">Tidak ada tugas yang bisa dikerjakan. Timer hanya untuk tugas yang kamu PIC-i.</p>
       ) : (<>
         <div><label className="label" htmlFor="tf-task">Pilih tugas</label>
           <select id="tf-task" className="input" value={taskId} onChange={(e) => setTaskId(e.target.value)}>
@@ -64,7 +66,7 @@ function TodayPanel({ state, nowMs }: { state: TimeState; nowMs: number }) {
         <span className="badge bg-primary-soft text-primary-dark"><i className="inline-block h-1.5 w-1.5 rounded-full bg-primary" />Fokus</span>
         <span className="badge bg-warn-soft text-warn"><i className="inline-block h-1.5 w-1.5 rounded-full bg-warn" />Istirahat</span>
       </div>
-      <ul className="mt-4 min-h-0 flex-1 divide-y divide-line overflow-y-auto">
+      <ul className="mt-4 min-h-0 max-h-72 flex-1 divide-y divide-line overflow-y-auto min-[901px]:max-h-none">
         {list.length === 0 && <li className="py-6 text-center text-sm text-muted">Belum ada sesi hari ini.</li>}
         {list.map((s) => {
           const live = !s.ended_at;
@@ -91,7 +93,7 @@ function TodayPanel({ state, nowMs }: { state: TimeState; nowMs: number }) {
 }
 
 function SwitchPicker({ current, value, onChange }: { current: string | null; value: string; onChange: (v: string) => void }) {
-  const tasks = useAsync(() => ipc.api<{ items: TaskSummary[] }>('GET', `/api/desktop/tasks?scope=mine&status=${STARTABLE}&limit=50`), []);
+  const tasks = useAsync(() => ipc.api<{ items: TaskSummary[] }>('GET', `/api/desktop/tasks?scope=mine&status=${STARTABLE}&limit=50`), [], 'focus.tasks');
   return (
     <select className="input" aria-label="Tugas berikutnya" value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">Pilih tugas berikutnya…</option>
@@ -101,16 +103,18 @@ function SwitchPicker({ current, value, onChange }: { current: string | null; va
 }
 
 export default function FocusWorkspace() {
-  const { state, error, apply, setError, nowMs } = useTimeState();
+  const { state, error, reload, apply, setError, nowMs } = useTimeState();
   const { busy, run } = useBusy();
   const [switching, setSwitching] = useState(false);
   const [switchTask, setSwitchTask] = useState('');
   const [idleSince, setIdleSince] = useState<number | null>(null);
 
-  const checkIdle = useCallback(() => { ipc.timeIdlePending().then((v) => setIdleSince(v ?? null)).catch(() => {}); }, []);
+  const checkIdle = useCallback(() => {
+    ipc.timeIdlePending().then((v) => setIdleSince(typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null)).catch(() => {});
+  }, []);
   useEffect(() => {
     checkIdle();
-    const un = [on('time-idle-return', checkIdle)];
+    const un = [on('time-idle-return', checkIdle), on('time-changed', checkIdle)];
     return () => { un.forEach((p) => p.then((f) => f()).catch(() => {})); };
   }, [checkIdle]);
 
@@ -119,7 +123,12 @@ export default function FocusWorkspace() {
   }), [apply, run, setError]);
   const clearIdle = () => { setIdleSince(null); ipc.timeIdleClear().catch(() => {}); };
 
-  if (!state) return error ? <div className="p-1"><ErrorBox msg={error} /></div> : <Spinner />;
+  if (!state) return error ? (
+    <div className="flex h-full flex-col">
+      <Header title="Focus Workspace" sub="Timer, aktivitas, dan istirahat" />
+      <ErrorBox msg={error} onRetry={reload} />
+    </div>
+  ) : <Spinner />;
 
   const running = state.running;
   const onBreak = running?.kind === 'break';
@@ -127,6 +136,7 @@ export default function FocusWorkspace() {
   const sum = totals(list, nowMs);
   const secs = running ? clockSecs(state, running, nowMs) : 0;
   const resumeFrom = lastFocus(list);
+  const resumeTaskId = running?.task_id ?? resumeFrom?.task_id;
   const closed = autoClosed(list, !!running);
   const start = (taskId: string) => act(() => timeApi.start(taskId));
 
@@ -145,7 +155,7 @@ export default function FocusWorkspace() {
           {closed.kind === 'focus' && closed.task_id && <button className="btn btn-sm" disabled={busy} onClick={() => start(closed.task_id!)}>Lanjutkan</button>}
         </div>
       )}
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px] gap-4 max-[900px]:grid-cols-1">
+      <div className="grid gap-4 pb-2 min-[901px]:min-h-0 min-[901px]:flex-1 min-[901px]:grid-cols-[minmax(0,1fr)_300px]">
         <section className="card flex flex-col items-center justify-center gap-3 py-8 text-center" aria-label="Timer">
           <span className={`badge ${running ? (onBreak ? 'bg-warn-soft text-warn' : 'bg-primary-soft text-primary-dark') : 'bg-neutral-soft text-muted'}`}>
             <i className={`inline-block h-1.5 w-1.5 rounded-full ${running ? (onBreak ? 'bg-warn' : 'bg-primary') : 'bg-muted'}`} />
@@ -165,7 +175,7 @@ export default function FocusWorkspace() {
               <div className="flex flex-wrap justify-center gap-2">
                 {onBreak ? (
                   <>
-                    <button className="btn btn-primary" disabled={busy || !running?.task_id} onClick={() => running?.task_id && start(running.task_id)}><Icon name="arrow" className="h-4 w-4" />Kembali bekerja</button>
+                    <button className="btn btn-primary" disabled={busy || !resumeTaskId} onClick={() => resumeTaskId && start(resumeTaskId)}><Icon name="arrow" className="h-4 w-4" />Kembali bekerja</button>
                     <button className="btn" disabled={busy} onClick={() => act(() => timeApi.stop())}>Akhiri</button>
                   </>
                 ) : (
@@ -177,9 +187,10 @@ export default function FocusWorkspace() {
                 )}
               </div>
               {!onBreak && (switching ? (
-                <div className="flex w-full max-w-sm gap-2">
+                <div className="flex w-full max-w-md gap-2">
                   <SwitchPicker current={running.task_id} value={switchTask} onChange={setSwitchTask} />
                   <button className="btn btn-primary" disabled={busy || !switchTask} onClick={() => start(switchTask)}>Ganti</button>
+                  <button className="btn" type="button" disabled={busy} onClick={() => { setSwitching(false); setSwitchTask(''); }}>Batal</button>
                 </div>
               ) : (
                 <button className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink" onClick={() => setSwitching(true)}><Icon name="refresh" className="h-3.5 w-3.5" />Ganti aktivitas tanpa kehilangan riwayat</button>

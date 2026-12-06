@@ -1,4 +1,5 @@
-//! HTTPS client for /api/desktop/*. Token lives only in AppState.session (memory).
+//! HTTPS client for /api/desktop/*. The live session is in AppState.session (memory); the refresh token is also kept in the OS
+//! credential store (vault.rs) and restored after the PIN is verified.
 use crate::state::{broadcast, now, AppState, CmdError, CmdResult, Session};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
@@ -120,7 +121,14 @@ fn parse_session(v: &Value) -> Option<Session> {
     })
 }
 
+/// Forget the session everywhere: memory AND the remembered refresh token (sign-out, rejected token, local reset).
 pub async fn clear_session(app: &AppHandle) {
+    crate::vault::clear();
+    clear_memory(app).await;
+}
+
+/// Forget the in-memory session only; the remembered token stays (used when restoring failed for a transient reason).
+async fn clear_memory(app: &AppHandle) {
     let st = app.state::<AppState>();
     *st.session.lock().await = None;
     st.has_session.store(false, Ordering::SeqCst);
@@ -149,6 +157,7 @@ async fn ensure_token(app: &AppHandle, stale: Option<&str>) -> CmdResult<String>
     match raw(app, "POST", "/api/desktop/auth/refresh", Some(&body), None).await {
         Ok(v) => match parse_session(&v) {
             Some(ns) => {
+                crate::vault::save(&ns.refresh); // refresh tokens rotate: keep the stored one current
                 *s = ns;
                 Ok(s.access.clone())
             }
@@ -220,6 +229,7 @@ pub async fn login(app: &AppHandle, path: &str, body: Value) -> CmdResult<Value>
     let v = raw(app, "POST", path, Some(&body), None).await?;
     let s =
         parse_session(&v).ok_or_else(|| CmdError::new("server", "Respons login tidak valid"))?;
+    crate::vault::save(&s.refresh);
     *st.session.lock().await = Some(s);
     st.has_session.store(true, Ordering::SeqCst);
     match fetch_me(app).await {
@@ -234,6 +244,58 @@ pub async fn login(app: &AppHandle, path: &str, body: Value) -> CmdResult<Value>
         Err(e) => {
             clear_session(app).await;
             Err(e)
+        }
+    }
+}
+
+/// After the PIN was verified: bring the remembered session back without asking for e-mail/OTP again.
+/// Returns true when a session is active. Network trouble keeps the stored token (try again next unlock);
+/// a rejected token deletes it (then the normal login screen follows).
+pub async fn restore(app: &AppHandle) -> bool {
+    let st = app.state::<AppState>();
+    if st.has_session.load(Ordering::SeqCst) {
+        return true;
+    }
+    let Some(refresh) = crate::vault::load() else { return false };
+    let body = json!({ "refresh_token": refresh });
+    let resp = tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        raw(app, "POST", "/api/desktop/auth/refresh", Some(&body), None),
+    )
+    .await;
+    let s = match resp {
+        Ok(Ok(v)) => match parse_session(&v) {
+            Some(s) => s,
+            None => return false,
+        },
+        Ok(Err(e)) if matches!(e.code.as_str(), "unauthorized" | "forbidden" | "validation") => {
+            crate::vault::clear();
+            st.log("INFO", "sesi tersimpan ditolak server, login ulang diperlukan");
+            return false;
+        }
+        _ => {
+            st.log("WARN", "sesi tersimpan belum bisa dipulihkan (jaringan/server)");
+            return false;
+        }
+    };
+    crate::vault::save(&s.refresh);
+    *st.session.lock().await = Some(s);
+    st.has_session.store(true, Ordering::SeqCst);
+    match fetch_me(app).await {
+        Ok(_) => {
+            st.log("INFO", "sesi Workspace dipulihkan setelah PIN");
+            let a = app.clone();
+            tauri::async_runtime::spawn(async move {
+                crate::poller::poll_once(&a).await;
+            });
+            true
+        }
+        Err(e) => {
+            if e.code == "unauthorized" {
+                crate::vault::clear();
+            }
+            clear_memory(app).await;
+            false
         }
     }
 }

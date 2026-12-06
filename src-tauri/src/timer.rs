@@ -28,8 +28,9 @@ static ASK_AFTER_SECS: AtomicU64 = AtomicU64::new(90 * 60);
 
 /// A session is running on the server (set by the UI via `time_track`, or by the first probe after login).
 static RUNNING: AtomicBool = AtomicBool::new(false);
-/// `GET timer` was read once since the last login.
+/// `GET timer` was read once since the last login (for running state AND server rules).
 static PROBED: AtomicBool = AtomicBool::new(false);
+static RULES_LOADED: AtomicBool = AtomicBool::new(false);
 /// Epoch seconds when the current idle spell began (0 = user is active).
 static IDLE_SINCE: AtomicI64 = AtomicI64::new(0);
 /// Epoch seconds of the last activity before the user came back from a long idle spell (0 = nothing pending).
@@ -166,22 +167,31 @@ pub fn start(app: AppHandle) {
 async fn tick(app: &AppHandle) {
     if app.state::<AppState>().phase() != "ready" {
         PROBED.store(false, Ordering::SeqCst);
+        RULES_LOADED.store(false, Ordering::SeqCst);
         RUNNING.store(false, Ordering::SeqCst);
         IDLE_SINCE.store(0, Ordering::SeqCst);
         IDLE_RETURN.store(0, Ordering::SeqCst);
         return;
     }
-    // One read after login, so a session that survived an app restart keeps getting heartbeats (and we learn the rules).
-    if !PROBED.load(Ordering::SeqCst) {
+    // One read after login, so a session that survived an app restart keeps getting heartbeats and we learn the server rules.
+    if !PROBED.load(Ordering::SeqCst) || !RULES_LOADED.load(Ordering::SeqCst) {
         match api::authed(app, "GET", "/api/desktop/timer", None).await {
             Ok(v) => {
                 read_rules(&v);
+                RULES_LOADED.store(true, Ordering::SeqCst);
                 set_running(app, v["active"].is_object());
                 PROBED.store(true, Ordering::SeqCst);
             }
             // Server without the timer route: stop probing until the next login.
-            Err(e) if e.code == "not_found" => PROBED.store(true, Ordering::SeqCst),
-            Err(_) => return, // offline / transient: retry next tick
+            Err(e) if e.code == "not_found" => {
+                PROBED.store(true, Ordering::SeqCst);
+                RULES_LOADED.store(true, Ordering::SeqCst);
+            }
+            Err(_) => {
+                if !PROBED.load(Ordering::SeqCst) {
+                    return; // offline / transient before first probe: retry next tick
+                }
+            }
         }
     }
     if !RUNNING.load(Ordering::SeqCst) {

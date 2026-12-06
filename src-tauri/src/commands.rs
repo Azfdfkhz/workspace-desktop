@@ -90,6 +90,8 @@ pub async fn unlock(app: AppHandle, password: String) -> CmdResult<Value> {
     let st = app.state::<AppState>();
     security::check_password(&st, password).await?;
     st.app_unlocked.store(true, Ordering::SeqCst);
+    // PIN is correct: restore the remembered Workspace session so no e-mail/OTP login is needed again.
+    let _ = api::restore(&app).await;
     broadcast(&app, &st);
     Ok(json!({ "phase": st.phase() }))
 }
@@ -105,6 +107,7 @@ pub async fn recover_reset(
     security::check_recovery(&st, recovery_code).await?;
     let code = security::set_credentials(&st, new_password).await?; // one-time: new password + fresh code
     st.app_unlocked.store(true, Ordering::SeqCst);
+    crate::vault::clear(); // PIN was lost: the remembered session is not carried over to the new PIN
     st.log("INFO", "PIN diatur ulang via recovery code");
     broadcast(&app, &st);
     Ok(json!({ "recovery_code": code }))
@@ -851,6 +854,8 @@ pub fn set_shortcuts(app: AppHandle, shortcuts: Value) -> CmdResult<Value> {
                     "toggle" => s.shortcuts.toggle = cfg.toggle.clone(),
                     "quick_create" => s.shortcuts.quick_create = cfg.quick_create.clone(),
                     "lock" => s.shortcuts.lock = cfg.lock.clone(),
+                    "open_app" => s.shortcuts.open_app = cfg.open_app.clone(),
+                    "close_floating" => s.shortcuts.close_floating = cfg.close_floating.clone(),
                     _ => {}
                 }
             }
@@ -862,6 +867,8 @@ pub fn set_shortcuts(app: AppHandle, shortcuts: Value) -> CmdResult<Value> {
         let saved = st.settings.lock().unwrap().shortcuts.clone();
         crate::shortcuts::apply(&app, &saved);
     }
+    let ns = st.settings.lock().unwrap().clone();
+    let _ = app.emit("settings-changed", &ns);
     Ok(json!({ "results": results }))
 }
 
@@ -944,7 +951,6 @@ pub fn reload_interface(app: AppHandle) -> Value {
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn restart_app(app: AppHandle) -> CmdResult<Value> {
-    api::logout(&app).await;
     app.restart()
 }
 
@@ -1030,7 +1036,6 @@ pub fn app_version() -> Value {
 }
 
 pub async fn quit(app: &AppHandle) {
-    api::logout(app).await;
     app.exit(0);
 }
 

@@ -1,5 +1,38 @@
 # STATUS — Workspace Desktop
 
+## Kedip tiap ganti halaman / klik, tahap 3 (terbaru)
+- **Fade-in layar dihapus** (tahap 2 saya menambahkannya: opacity 0 → 1 setiap layar mount terbaca sebagai kedip). Layar kini berganti langsung. Skeleton juga statis (tanpa pulse).
+- **Cache lintas layar:** `useAsync(fn, deps, cacheKey)` + cache daftar Tugas. Kembali ke Beranda/Tugas/Notifikasi/Focus/detail tugas menampilkan data terakhir seketika lalu menyegarkan diam-diam; tidak ada frame kosong/"Memuat…". Cache dibersihkan saat kunci/login/pilih workspace (`App.tsx`).
+- **Jendela panel kini opak** (`windows.rs`: `.transparent(false)`; CSS auth memakai warna canvas). WebView transparan di Windows/Linux menggabung ulang seluruh jendela di tiap repaint, sumber kedip yang tidak bisa diperbaiki lewat CSS. Konsekuensi: jendela panel bersudut persegi (tanpa margin transparan di sekitar kartu login). Jendela island tetap transparan.
+- Belum dites di Tauri sungguhan; `rustfmt` + sintaks TSX saja.
+
+## Island: transisi hover-keluar halus ala Dynamic Island (terbaru)
+- Penyebab kedip saat kursor keluar: `render()` mengganti isi kapsul seketika (peek → idle) di frame pertama, sementara lebar/tinggi baru beranimasi 280 ms → isi "terpotong". Kini isi lama dipindah ke `.ghost` yang memudar 150 ms, isi baru fade-in 220 ms (tunda 70 ms), selama kapsul berubah bentuk (`capsule.css`, `bubble.ts` render). Tidak dipakai untuk Control Center.
+- Morph ukuran 380 ms dengan kurva `--i-spring` (`cubic-bezier(.32,.72,0,1)`, gaya iOS: awal cepat, akhir lembut); warna/border 260 ms.
+- Jendela island baru diciutkan 440 ms setelah render (sebelumnya 340 ms), di atas durasi morph, agar tidak mengecil di bawah kapsul yang sedang bergerak.
+- Belum dites di Tauri sungguhan (hanya `tsc`). Bila masih kedip, curigai resize jendela oleh Rust (`island_resize`) di Windows/WebKitGTK.
+
+## Sesi diingat: setelah restart cukup PIN (terbaru)
+**Sebelumnya:** token sesi hanya di memori dan `logout` ke server dipanggil saat keluar/restart → setiap aplikasi dibuka lagi harus login e-mail/OTP walau PIN benar.
+**Sekarang:** refresh token disimpan di penyimpanan kredensial OS (`src-tauri/src/vault.rs`, crate `keyring`: Windows Credential Manager, macOS Keychain, Secret Service/gnome-keyring di Linux). Dibaca HANYA setelah PIN benar: `commands::unlock` → `api::restore` (refresh ke server, ambil `me`, mulai poller). Token rotasi disimpan ulang di `ensure_token`.
+- Dihapus: logout ke server saat keluar, restart, dan `RunEvent::Exit`. Tetap menghapus token: tombol Keluar (`ws_logout`), refresh ditolak server, reset lokal, reset PIN lewat recovery code.
+- Tanpa penyimpanan kredensial (mis. Linux tanpa gnome-keyring) atau jaringan mati saat unlock: perilaku lama (layar login); token tersimpan tidak dihapus bila hanya masalah jaringan.
+- Linux: butuh `libdbus-1-dev` (BUILD.md diperbarui) dan gnome-keyring/KWallet berjalan.
+**Belum diuji:** `cargo check` (sandbox tanpa crate/jaringan), `Cargo.lock` belum memuat `keyring` → jalankan `cargo check` tanpa `--locked` agar lock diperbarui; nama fitur `keyring` v3 (`sync-secret-service`, `crypto-rust`) dari ingatan, cocokkan dengan dokumentasi bila build gagal. Hanya `rustfmt` yang mengurai file.
+
+## Perbaikan animasi & klik glitch, tahap 2 (terbaru)
+**Penyebab & perbaikan**
+- `useAsync` (ui.tsx): `reload()` mengganti isi layar dengan "Memuat…" lalu kembali ke daftar → kedip setiap selesai aksi. Kini stale-while-revalidate: `loading` hanya sampai data pertama datang, reload berikutnya memakai `refreshing`; respons lama tidak menimpa yang baru (`seq`).
+- Daftar Tugas: saat filter/cari diganti, daftar lama tetap tampil (redup) alih-alih kosong + spinner; tombol "Muat lagi" tidak hilang-muncul. Placeholder `Skeleton` menjaga tinggi supaya konten tidak mendorong layout.
+- `.scroll { scrollbar-gutter: stable }`: scrollbar muncul/hilang saat konten datang menggeser lebar halaman.
+- `.btn`: `active:scale(.99)` + `transition` (termasuk transform) dihapus → klik tidak "bergetar"; kini hanya transisi warna. `.input` juga hanya `transition-colors`.
+- Tombol/nav/pill/title bar tidak bisa terseleksi teksnya (klik ganda sebelumnya menyorot teks = kedip); input tetap bisa diseleksi.
+- Layar baru fade-in opacity 140 ms saja (tanpa transform/blur), mati bila reduce-motion.
+- Island: `render()` membangun ulang DOM setiap perubahan data, sehingga animasi `pop` (peek, pill, orb, tip, quick menu) terputar ulang → kedip. Kini hanya berjalan lewat `#bubble.enter` saat tampilan/tab/menu benar-benar berganti; render ulang di tengah animasi melanjutkan progres lewat `--enter-delay` negatif.
+- `backdrop-filter: blur` pada kapsul idle dihapus (kapsul sudah opak; blur pada jendela transparan memicu kedip).
+- Panel pusat island: saat layar yang sama dirender ulang, fokus + posisi kursor input dipindahkan ke elemen kembarannya (mengetik tidak terputus).
+**Verifikasi:** `tsc` strict (stub Tauri) untuk `bubble.ts` + island: bersih. File TSX React hanya dicek sintaks (tanpa tipe React/`node_modules`, sandbox tanpa jaringan). Belum: `npm install`, build Vite, tampilan di Tauri sungguhan. Resize jendela island oleh Rust (`island_resize`) tidak diubah dan tidak bisa dites di sini; bila masih ada lompatan saat island membesar/mengecil, itu sumber berikutnya.
+
 ## Timer sama dengan website + upload ke Google Drive (terbaru)
 **Timer** (acuan: `TimerCard`, `TimerGuard`, `time/actions.ts`, migrasi 0011 + 0013 di website)
 - Jam kini = total fokus SELESAI pada tugas + sesi berjalan (seperti kartu timer website), bukan hanya lama sesi. Istirahat menghitung istirahatnya saja dan menampilkan "fokus di tugas ini". Di island (kapsul, tab Timer, orb, panel Focus) dan Focus Workspace. Sumber: `task_focus_seconds` dari `GET timer` / `timer/sessions`.

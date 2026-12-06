@@ -7,6 +7,7 @@ mod shortcuts;
 mod state;
 mod timer;
 mod tray;
+mod vault;
 mod windows;
 
 use state::AppState;
@@ -111,20 +112,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Workspace Desktop");
 
-    app.run(|handle, event| match event {
+    app.run(|_handle, event| match event {
         // Closing the panel must not end the app; only explicit exit (code Some) does.
         RunEvent::ExitRequested { code, api, .. } => {
             if code.is_none() {
                 api.prevent_exit();
             }
         }
-        RunEvent::Exit => {
-            // Safety net for exits that bypassed quit_app: end the Workspace session.
-            let h = handle.clone();
-            let _ = tauri::async_runtime::block_on(async move {
-                tokio::time::timeout(Duration::from_secs(3), api::logout(&h)).await
-            });
-        }
+        // Exiting no longer signs out on the server: the session is kept (in the OS credential store) so the PIN is enough next time.
         _ => {}
     });
 }

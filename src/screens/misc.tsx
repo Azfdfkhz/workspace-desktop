@@ -1,13 +1,13 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { DEFAULT_SHORTCUTS, ipc, errMsg, type DiagItem, type Me, type Notif, type Settings, type View } from '../lib/ipc';
-import { Confirm, Empty, ErrorBox, Field, Header, Info, PinInput, Spinner, useAsync, useBusy } from '../ui';
+import { Confirm, Empty, ErrorBox, Field, Header, Info, PinInput, Skeleton, useAsync, useBusy } from '../ui';
 import { pinError } from '../lib/pin';
 import { ago } from '../lib/format';
 import Icon from '../components/Icon';
 
 /* ---------------- Notifikasi ---------------- */
 export function Notifications({ go, onMe }: { go: (v: View, id?: string) => void; onMe: (m: Me) => void }) {
-  const n = useAsync(() => ipc.api<{ items: Notif[]; unread_count: number }>('GET', '/api/desktop/notifications?limit=30'), []);
+  const n = useAsync(() => ipc.api<{ items: Notif[]; unread_count: number }>('GET', '/api/desktop/notifications?limit=30'), [], 'notifs.list');
   const [err, setErr] = useState<string | null>(null);
   const { busy, run } = useBusy();
   const refreshMe = () => ipc.refreshMe().then(onMe).catch(() => {});
@@ -31,7 +31,7 @@ export function Notifications({ go, onMe }: { go: (v: View, id?: string) => void
       <Header title="Notifikasi" sub={`${unread} belum dibaca`} right={<button className="btn" disabled={busy || !unread} onClick={readAll}><Icon name="check" className="h-4 w-4" />Tandai semua dibaca</button>} />
       <div className="card scroll min-h-0 flex-1 !p-4">
         <ErrorBox msg={n.error ?? err} onRetry={n.reload} />
-        {n.loading && !n.data ? <Spinner /> : items.length === 0 ? <Empty>Tidak ada notifikasi.</Empty> : (<>
+        {n.loading && !n.data ? <Skeleton rows={4} /> : items.length === 0 ? <Empty>Tidak ada notifikasi.</Empty> : (<>
           {fresh.length > 0 && <><p className="section-head mb-2 px-3 pt-1">Baru</p><ul className="space-y-1">{fresh.map(row)}</ul></>}
           {older.length > 0 && <><p className="section-head mb-2 mt-4 px-3">Sebelumnya</p><ul className="space-y-1">{older.map(row)}</ul></>}
         </>)}

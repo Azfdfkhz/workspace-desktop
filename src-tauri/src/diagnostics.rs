@@ -60,7 +60,7 @@ pub async fn run(app: &AppHandle) -> CmdResult<Value> {
     items.push(item(
         "OS keyring",
         "ok",
-        "Tidak dipakai: token hanya di memori proses dan tidak pernah ditulis ke disk",
+        "Refresh token sesi Workspace disimpan di credential manager OS (dibaca setelah PIN benar); access token & PIN hanya di memori",
     ));
     let cfg_ok = st.dir.join("security.json").exists() && st.dir.join("settings.json").exists();
     items.push(item(

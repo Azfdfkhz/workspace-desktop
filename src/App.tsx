@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ipc, on, type Me, type NavTarget, type PendingDrop, type Phase, type Profile, type Settings, type View, type WorkspaceList } from './lib/ipc';
 import { Setup, Lock, WorkspaceLogin, WorkspacePicker } from './screens/auth';
 import FocusWorkspace from './screens/focus';
-import { Home, TaskList, TaskDetailView, CreateTask } from './screens/tasks';
+import { Home, TaskList, TaskDetailView, CreateTask, clearListCache } from './screens/tasks';
 import { Notifications, SettingsScreen } from './screens/misc';
-import { Empty, Header, Spinner } from './ui';
+import { Empty, Header, Spinner, clearAsyncCache } from './ui';
 import { SnapIndicator } from './components/SnapIndicator';
 import Icon from './components/Icon';
 import { initials as ini } from './lib/format';
@@ -80,6 +80,9 @@ export default function App() {
     if (!phase) return;
     ipc.panelMode(phase === 'ready' && !wizard && !picker ? 'dock' : 'auth').catch(() => {});
   }, [phase, wizard, picker]);
+
+  // Cached screen data belongs to one signed-in session: drop it on lock/login/picker so nothing leaks between accounts or workspaces.
+  useEffect(() => { if (phase !== 'ready' || picker) { clearAsyncCache(); clearListCache(); } }, [phase, picker]);
 
   const go = useCallback((view: View, id?: string) => {
     setNav((cur) => { setStack((s) => [...s.slice(-8), cur]); return { view, id }; });

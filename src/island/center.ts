@@ -168,7 +168,7 @@ export function createCenter(host: CenterHost): Center {
   // (b) watch the natural content height, which drives the panel height.
   let slideDir = 0;
   let sizeTimer = 0;
-  let roH = 0; let lastScreen = '';
+  let roH = 0; let lastScreen = ''; let lastMountedScreen = '';
   // Only react to REAL height changes of the content. Width-only changes come from our own panel resize/transition
   // and used to re-trigger measuring in the middle of the animation (the "jump on click" glitch).
   const ro = new ResizeObserver((entries) => {
@@ -188,7 +188,20 @@ export function createCenter(host: CenterHost): Center {
       el.addEventListener('animationend', () => el.classList.remove('enter', 'in-l', 'in-r'), { once: true });
     } else el.classList.remove('enter', 'in-l', 'in-r');
     slideDir = 0;
+    // Same screen re-rendered (state refresh, a click): carry the caret/selection of a focused text field over to its
+    // twin in the new DOM, otherwise typing is interrupted and the field blinks out ("click glitch").
+    const prev = document.activeElement as (HTMLInputElement | HTMLTextAreaElement | null);
+    let keep: { sel: string; idx: number; a: number | null; b: number | null } | null = null;
+    if (prev && body.contains(prev) && /^(INPUT|TEXTAREA)$/.test(prev.tagName) && screen === lastMountedScreen) {
+      const sel = `${prev.tagName.toLowerCase()}${prev.className ? '.' + String(prev.className).trim().split(/\s+/).join('.') : ''}`;
+      try { keep = { sel, idx: Array.from(body.querySelectorAll(sel)).indexOf(prev), a: prev.selectionStart, b: prev.selectionEnd }; } catch { keep = null; }
+    }
+    lastMountedScreen = screen;
     body.replaceChildren(el);
+    if (keep && keep.idx >= 0) {
+      const twin = body.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(keep.sel)[keep.idx];
+      if (twin) { twin.focus({ preventScroll: true }); try { if (keep.a !== null && keep.b !== null) twin.setSelectionRange(keep.a, keep.b); } catch { /* type without selection */ } }
+    }
     ro.disconnect();
     roH = Math.round(el.offsetHeight);
     ro.observe(el);
@@ -1198,6 +1211,7 @@ export function createCenter(host: CenterHost): Center {
   function startSend(files: Att[], link: string | null) {
     tab = 'tasks';
     if (!send) send = { files: [], link: '', taskId: '', tasks: null, tasksErr: null, detail: null, err: null };
+    if (send.tasks?.length === 0) { send.tasks = null; send.tasksErr = null; }
     addFiles(files, send.files);
     if (link) send.link = link;
     send.err = null;
@@ -1387,7 +1401,7 @@ export function createCenter(host: CenterHost): Center {
       const pane = body.firstElementChild as HTMLElement | null;
       let natural = 320 + head.offsetHeight + 3;
       if (pane) {
-        const chrome = Math.max(0, (root.parentElement?.offsetWidth ?? w) - body.clientWidth); // borders / scrollbar
+        const chrome = body.offsetWidth > 0 ? Math.max(0, Math.min(24, body.offsetWidth - body.clientWidth + 2)) : 2;
         const prev = pane.style.width;
         pane.style.width = `${Math.max(200, w - chrome)}px`;
         natural = pane.offsetHeight + head.offsetHeight + 3;

@@ -3,7 +3,7 @@
 ## 1. Prasyarat (sekali saja)
 ```bash
 sudo apt update
-sudo apt install -y build-essential curl wget file pkg-config libssl-dev libxdo-dev \
+sudo apt install -y libdbus-1-dev build-essential curl wget file pkg-config libssl-dev libxdo-dev \
   libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
 # Node 20+ dan Rust stable (rustup) harus terpasang.
 ```

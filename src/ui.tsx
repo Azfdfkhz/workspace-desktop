@@ -45,11 +45,17 @@ export function fmtSize(n: number | null | undefined): string {
 }
 
 export const Spinner = ({ label = 'Memuat…' }: { label?: string }) => <p role="status" className="p-6 text-center text-sm text-muted">{label}</p>;
+/** Placeholder rows that reserve roughly the final height, so content arriving doesn't push the layout around. */
+export const Skeleton = ({ rows = 3 }: { rows?: number }) => (
+  <ul role="status" aria-label="Memuat…" className="skeleton-list">
+    {Array.from({ length: rows }, (_, i) => <li key={i}><i className="sk sk-1" /><i className="sk sk-2" /></li>)}
+  </ul>
+);
 export const ErrorBox = ({ msg, onRetry }: { msg: string | null; onRetry?: () => void }) =>
   msg ? (
     <div role="alert" className="flex items-start gap-2 rounded-xl border border-bad-line bg-bad-soft p-3 text-sm text-bad">
       <span aria-hidden className="mt-0.5 shrink-0">⚠</span>
-      <span>{msg} {onRetry && <button className="ml-1 font-medium underline" onClick={onRetry}>Coba lagi</button>}</span>
+      <span>{msg} {onRetry && <button type="button" className="ml-1 font-medium underline" onClick={onRetry}>Coba lagi</button>}</span>
     </div>
   ) : null;
 export const Info = ({ msg }: { msg: string | null }) =>
@@ -67,25 +73,40 @@ export function Confirm({ text, onYes, onNo, yesLabel = 'Lanjutkan' }: { text: s
   return (
     <div role="alertdialog" aria-label="Konfirmasi" className="space-y-3 rounded-2xl border border-warn bg-warn-soft p-4">
       <p className="text-sm text-ink">{text}</p>
-      <div className="flex gap-2"><button className="btn btn-primary btn-sm" onClick={onYes}>{yesLabel}</button><button className="btn btn-sm" onClick={onNo}>Batal</button></div>
+      <div className="flex gap-2"><button type="button" className="btn btn-primary btn-sm" onClick={onYes}>{yesLabel}</button><button type="button" className="btn btn-sm" onClick={onNo}>Batal</button></div>
     </div>
   );
 }
 
-/** Simple async loader. Re-runs when `deps` change; exposes reload. No polling. */
-export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
-  const [data, setData] = useState<T | null>(null);
+/** Last result per cache key, kept across screen changes: coming back to a screen shows the previous data at once
+ *  (and refreshes silently) instead of a blank/skeleton flash on every navigation. Cleared when the session ends. */
+const asyncCache = new Map<string, unknown>();
+export const clearAsyncCache = () => asyncCache.clear();
+
+/** Simple async loader. Re-runs when `deps` change; exposes reload. No polling.
+ *  Stale-while-revalidate: `loading` is true ONLY until the first result arrives (never when `cacheKey` has a cached value).
+ *  A later reload() keeps the old data on screen and flips `refreshing` instead. */
+export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], cacheKey?: string) {
+  const cached = cacheKey ? (asyncCache.get(cacheKey) as T | undefined) : undefined;
+  const [data, setData] = useState<T | null>(cached ?? null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(cached === undefined);
+  const [refreshing, setRefreshing] = useState(false);
   const alive = useRef(true);
+  const seq = useRef(0);
+  const has = useRef(cached !== undefined);
   const fnRef = useRef(fn); fnRef.current = fn;
+  const keyRef = useRef(cacheKey); keyRef.current = cacheKey;
   const reload = useCallback(() => {
-    setLoading(true); setError(null);
-    fnRef.current().then((d) => { if (alive.current) setData(d); }).catch((e) => { if (alive.current) setError(errMsg(e)); })
-      .finally(() => { if (alive.current) setLoading(false); });
+    const my = ++seq.current; // a slower, older response must never overwrite a newer one
+    if (has.current) setRefreshing(true); else setLoading(true);
+    setError(null);
+    fnRef.current().then((d) => { if (alive.current && my === seq.current) { has.current = true; if (keyRef.current) asyncCache.set(keyRef.current, d); setData(d); } })
+      .catch((e) => { if (alive.current && my === seq.current) setError(errMsg(e)); })
+      .finally(() => { if (alive.current && my === seq.current) { setLoading(false); setRefreshing(false); } });
   }, []);
   useEffect(() => { alive.current = true; reload(); return () => { alive.current = false; }; }, deps); // eslint-disable-line react-hooks/exhaustive-deps
-  return { data, error, loading, reload, setData };
+  return { data, error, loading, refreshing, reload, setData };
 }
 
 /** Guards against double submits (duplicate tasks / submissions). */
@@ -105,7 +126,7 @@ export function Header({ title, sub, onBack, backLabel = 'Kembali', right }: { t
   return (
     <header data-tauri-drag-region className="mb-5 flex flex-none flex-wrap items-end justify-between gap-4">
       <div data-tauri-drag-region className="min-w-0">
-        {onBack && <button className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink" onClick={onBack}><Icon name="left" className="h-4 w-4" />{backLabel}</button>}
+        {onBack && <button type="button" className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink" onClick={onBack}><Icon name="left" className="h-4 w-4" />{backLabel}</button>}
         <h1 data-tauri-drag-region className="truncate text-[26px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
         {sub && <div className="mt-1 text-sm leading-6 text-muted">{sub}</div>}
       </div>
