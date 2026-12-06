@@ -22,6 +22,8 @@ export type TimeState = {
   rules?: { heartbeat_seconds: number; active_window_seconds: number; idle_close_minutes: number; ask_after_minutes: number; max_unconfirmed_hours: number };
   /** The website's `timer/sessions` route answered, so `sessions` is the real day history. */
   history?: boolean;
+  /** Seconds of FINISHED focus on the running task (all days) — the website's clock starts from this, then counts up. */
+  focus_base?: number;
 };
 
 const p2 = (n: number) => String(n).padStart(2, '0');
@@ -29,6 +31,11 @@ const p2 = (n: number) => String(n).padStart(2, '0');
 export function sessionSecs(s: Pick<TimeSession, 'started_at' | 'ended_at'>, nowMs: number): number {
   const end = s.ended_at ? Date.parse(s.ended_at) : nowMs;
   return Math.max(0, Math.floor((end - Date.parse(s.started_at)) / 1000));
+}
+
+/** Seconds shown on the clock, same as the website's timer card: focus = finished focus on the task + the running session; break = the break only. */
+export function clockSecs(state: Pick<TimeState, 'focus_base'> | null, s: Pick<TimeSession, 'kind' | 'started_at' | 'ended_at'>, nowMs: number): number {
+  return sessionSecs(s, nowMs) + (s.kind === 'focus' ? Math.max(0, state?.focus_base ?? 0) : 0);
 }
 
 export function totals(list: TimeSession[], nowMs: number): { focus: number; rest: number } {

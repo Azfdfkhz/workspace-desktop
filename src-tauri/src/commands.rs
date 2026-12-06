@@ -10,10 +10,13 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 type St<'a> = State<'a, AppState>;
+/// Supabase Storage bucket limit. Only the FALLBACK (Google Drive not connected) is bound by it; Drive uploads have no size limit.
 const MAX_UPLOAD: u64 = 10 * 1024 * 1024;
+/// Drive upload chunk: multiple of 256 KiB (Google rule) and under typical 4.5 MB hosting body limits (same as the website).
+const DRIVE_CHUNK: u64 = 4 * 1024 * 1024;
 const EXTS: &[&str] = &[
     "pdf", "png", "jpg", "jpeg", "webp", "gif", "txt", "md", "docx", "xlsx", "pptx",
 ];
@@ -269,14 +272,10 @@ pub async fn pick_file(app: AppHandle) -> CmdResult<Value> {
         let _ = b.set_always_on_top(false); // ... nor behind the expanded island
     }
     let a = app.clone();
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        a.dialog()
-            .file()
-            .add_filter("Dokumen & gambar", EXTS)
-            .blocking_pick_file()
-    })
-    .await
-    .map_err(CmdError::internal)?;
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || a.dialog().file().blocking_pick_file())
+            .await
+            .map_err(CmdError::internal)?;
     if let Some(p) = &panel {
         let _ = p.set_always_on_top(true);
     }
@@ -298,14 +297,12 @@ pub async fn pick_file(app: AppHandle) -> CmdResult<Value> {
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
-    if !EXTS.contains(&ext_of(&name).as_str()) {
-        return Err(CmdError::new("validation", "Tipe file tidak diizinkan"));
+    // Any type and size: files go to Google Drive. Type/size limits only apply to the Storage fallback, checked at upload time.
+    let meta = std::fs::metadata(&path).map_err(CmdError::internal)?;
+    if !meta.is_file() {
+        return Err(CmdError::new("validation", "Pilih file, bukan folder"));
     }
-    let size = std::fs::metadata(&path).map_err(CmdError::internal)?.len();
-    if size > MAX_UPLOAD {
-        return Err(CmdError::new("validation", "File melebihi 10 MB"));
-    }
-    Ok(json!({ "path": path.to_string_lossy(), "name": name, "size": size }))
+    Ok(json!({ "path": path.to_string_lossy(), "name": name, "size": meta.len() }))
 }
 
 /// Validate dropped paths exactly like `pick_file` (type, size, regular file). Max 10 entries.
@@ -318,9 +315,8 @@ fn validate_paths(paths: &[String]) -> (Vec<Value>, u32) {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
-        let ok_ext = EXTS.contains(&ext_of(&name).as_str());
         match std::fs::metadata(&path) {
-            Ok(m) if ok_ext && m.is_file() && m.len() <= MAX_UPLOAD => {
+            Ok(m) if m.is_file() && m.len() > 0 => {
                 files
                     .push(json!({ "path": path.to_string_lossy(), "name": name, "size": m.len() }));
             }
@@ -355,7 +351,7 @@ pub fn island_drop(app: AppHandle, paths: Vec<String>, link: Option<String>) -> 
         return Err(CmdError::new(
             "validation",
             if skipped > 0 {
-                "File tidak didukung atau melebihi 10 MB"
+                "File tidak dapat dibaca (bukan file biasa atau kosong)"
             } else {
                 "Tidak ada file atau tautan yang valid"
             },
@@ -484,6 +480,102 @@ fn with_fields(target: &Value, extra: Value) -> Value {
     out
 }
 
+/// Resumable upload to Google Drive through the website (`/api/desktop/drive-upload`): no size limit.
+/// Memory stays at one chunk (4 MB). A dropped connection is retried with back-off; before each retry the server is asked how much
+/// Google already has, so nothing is sent twice. Returns the same `{ version_id, file_name }` as the Storage route.
+async fn drive_upload(
+    app: &AppHandle,
+    task_id: &str,
+    file: &mut tokio::fs::File,
+    path: &str,
+    name: &str,
+    size: u64,
+) -> CmdResult<Value> {
+    let start = api::authed(
+        app,
+        "POST",
+        "/api/desktop/drive-upload",
+        Some(&json!({ "task_id": task_id, "file_name": name, "file_size": size })),
+    )
+    .await?;
+    let token = start["token"]
+        .as_str()
+        .ok_or_else(|| CmdError::new("server", "Tiket upload tidak ada"))?
+        .to_string();
+
+    let progress = |sent: u64| {
+        let _ = app.emit(
+            "upload-progress",
+            json!({ "path": path, "sent": sent.min(size), "total": size }),
+        );
+    };
+    progress(0);
+    let retryable = |c: &str| matches!(c, "network" | "server" | "drive_error");
+    let mut offset: u64 = 0;
+    let mut stalled = 0u32;
+    let receipt = loop {
+        let want = DRIVE_CHUNK.min(size - offset) as usize;
+        let mut buf = vec![0u8; want];
+        file.seek(std::io::SeekFrom::Start(offset))
+            .await
+            .map_err(|_| CmdError::new("validation", "File tidak dapat dibaca"))?;
+        file.read_exact(&mut buf)
+            .await
+            .map_err(|_| CmdError::new("validation", "File berubah ukuran saat upload"))?;
+
+        let mut attempt = 0u32;
+        let result = loop {
+            match api::drive_chunk(app, &token, offset, &buf).await {
+                Ok(v) => break v,
+                Err(e) if retryable(&e.code) && attempt < 5 => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_secs((1u64 << attempt).min(15)))
+                        .await;
+                    // The connection may have dropped after Google took the bytes: ask what it has.
+                    if let Ok(q) = api::drive_chunk(app, &token, 0, &[]).await {
+                        if q["done"].as_bool() == Some(true)
+                            || q["next"].as_u64().is_some_and(|n| n != offset)
+                        {
+                            break q;
+                        }
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        if result["done"].as_bool() == Some(true) {
+            progress(size);
+            break result["receipt"]
+                .as_str()
+                .ok_or_else(|| CmdError::new("server", "Server tidak mengirim bukti upload"))?
+                .to_string();
+        }
+        let next = result["next"].as_u64().unwrap_or(offset).min(size);
+        // Guard: if Google never advances, stop instead of looping forever.
+        if next > offset {
+            stalled = 0;
+        } else {
+            stalled += 1;
+            if stalled > 5 {
+                return Err(CmdError::new(
+                    "server",
+                    "Upload tidak maju. Coba lagi nanti.",
+                ));
+            }
+        }
+        offset = next;
+        progress(offset);
+    };
+
+    api::authed(
+        app,
+        "POST",
+        "/api/desktop/drive-upload/complete",
+        Some(&json!({ "task_id": task_id, "receipt": receipt })),
+    )
+    .await
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn upload_file(
     app: AppHandle,
@@ -508,9 +600,6 @@ pub async fn upload_file(
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
-    if !EXTS.contains(&ext_of(&name).as_str()) {
-        return Err(CmdError::new("validation", "Tipe file tidak diizinkan"));
-    }
     // QA-003: Reject symlinks before opening, then open once and read metadata from the same handle.
     let link_meta = tokio::fs::symlink_metadata(&path)
         .await
@@ -521,7 +610,7 @@ pub async fn upload_file(
             "Symlink atau non-file tidak diizinkan",
         ));
     }
-    let file = tokio::fs::File::open(&path)
+    let mut file = tokio::fs::File::open(&path)
         .await
         .map_err(|_| CmdError::new("validation", "File tidak dapat dibuka"))?;
     let meta = file
@@ -532,15 +621,49 @@ pub async fn upload_file(
         return Err(CmdError::new("validation", "Target bukan file reguler"));
     }
     let size = meta.len();
+    if size == 0 {
+        return Err(CmdError::new("validation", "File kosong"));
+    }
+
+    // 1) Google Drive, like the website: any size, any type (resumable, 4 MB chunks).
+    if let Some(tid) = task_id.as_deref().filter(|t| !t.is_empty()) {
+        match drive_upload(&app, tid, &mut file, &path, &name, size).await {
+            Ok(v) => return Ok(v),
+            Err(e) if e.code == "drive_not_connected" => {
+                st.log(
+                    "INFO",
+                    "Google Drive belum terhubung: upload memakai Supabase Storage (maks 10 MB)",
+                );
+                file.seek(std::io::SeekFrom::Start(0))
+                    .await
+                    .map_err(|_| CmdError::new("validation", "File tidak dapat dibaca ulang"))?;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+
+    // 2) Fallback only when the workspace has no Google Drive connection: Supabase Storage (type + 10 MB limits).
+    if !EXTS.contains(&ext_of(&name).as_str()) {
+        return Err(CmdError::new(
+            "validation",
+            "Google Drive belum terhubung, jadi hanya pdf, gambar, txt, md, docx, xlsx, pptx yang bisa dikirim. Minta Leader menghubungkan Drive di Settings.",
+        ));
+    }
     if size > MAX_UPLOAD {
-        return Err(CmdError::new("validation", "File melebihi 10 MB"));
+        return Err(CmdError::new(
+            "validation",
+            "Google Drive belum terhubung, jadi file maksimal 10 MB. Minta Leader menghubungkan Drive di Settings untuk file besar.",
+        ));
     }
 
     let slot = api::authed(
         &app,
         "POST",
         "/api/desktop/uploads",
-        Some(&with_fields(&target, json!({ "file_name": name, "file_size": size }))),
+        Some(&with_fields(
+            &target,
+            json!({ "file_name": name, "file_size": size }),
+        )),
     )
     .await?;
     let upload_url_raw = slot["upload_url"]

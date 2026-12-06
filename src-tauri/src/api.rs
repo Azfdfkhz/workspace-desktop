@@ -251,3 +251,70 @@ pub async fn logout(app: &AppHandle) {
     }
     clear_session(app).await;
 }
+
+/// One chunk of a Google Drive upload (`PUT /api/desktop/drive-upload`): raw bytes, not JSON. An empty `data` asks the
+/// server "how much have you received?" (used to resume after a dropped connection). Refreshes the token once on 401.
+pub async fn drive_chunk(
+    app: &AppHandle,
+    upload_token: &str,
+    start: u64,
+    data: &[u8],
+) -> CmdResult<Value> {
+    let st = app.state::<AppState>();
+    if !st.app_unlocked.load(Ordering::SeqCst) {
+        return Err(CmdError::new("app_locked", "Aplikasi terkunci"));
+    }
+    let token = ensure_token(app, None).await?;
+    match send_chunk(app, &token, upload_token, start, data).await {
+        Err(e) if e.code == "unauthorized" => {
+            let t2 = ensure_token(app, Some(&token)).await?;
+            send_chunk(app, &t2, upload_token, start, data).await
+        }
+        other => other,
+    }
+}
+
+async fn send_chunk(
+    app: &AppHandle,
+    token: &str,
+    upload_token: &str,
+    start: u64,
+    data: &[u8],
+) -> CmdResult<Value> {
+    let st = app.state::<AppState>();
+    let base = st
+        .settings
+        .lock()
+        .unwrap()
+        .server_url
+        .clone()
+        .ok_or_else(|| CmdError::new("not_ready", "URL server belum diatur"))?;
+    let resp = st
+        .http
+        .put(format!("{base}/api/desktop/drive-upload"))
+        .bearer_auth(token)
+        .header("x-upload-token", upload_token)
+        .header("x-start", start.to_string())
+        .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+        .timeout(std::time::Duration::from_secs(180))
+        .body(data.to_vec())
+        .send()
+        .await;
+    let resp = match resp {
+        Ok(r) => r,
+        Err(_) => {
+            set_offline(app, &st, true);
+            return Err(CmdError::new("network", "Koneksi terputus saat upload"));
+        }
+    };
+    set_offline(app, &st, false);
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    let val: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    st.log("INFO", &format!("PUT drive-upload -> {}", status.as_u16()));
+    if status.is_success() {
+        Ok(val)
+    } else {
+        Err(map_error(status.as_u16(), &val))
+    }
+}

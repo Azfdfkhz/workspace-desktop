@@ -9,14 +9,14 @@ import { listen } from '@tauri-apps/api/event';
 import './island/capsule.css';
 import { ipc, type IslandSettings, type Notif, type Role, type TaskSummary } from './lib/ipc';
 import { timeApi } from './lib/timeapi';
-import { fmtClock, fmtCompact, fmtDurShort, lastFocus, sessionSecs, totals, type TimeSession, type TimeState } from './lib/timefmt';
+import { clockSecs, fmtClock, fmtCompact, fmtDurShort, hm, lastFocus, totals, type TimeSession, type TimeState } from './lib/timefmt';
 import { createCenter, type UploadSummary } from './island/center';
 import { h, relTime } from './island/dom';
 import { fill, I, svgIcon } from './island/icons';
 import { createMedia } from './island/media';
 import { ACTIVE, api } from './island/model';
 import {
-  DEADLINE_SOON_MIN, PILL_AUTO_MS, deadlinePill, idleText, minutesUntil, notifPill, overduePill, sentPill, taskBadge, type PillSpec,
+  DEADLINE_SOON_MIN, PILL_AUTO_MS, deadlinePill, idlePill, idleText, minutesUntil, notifPill, overduePill, sentPill, taskBadge, type PillSpec,
 } from './island/pills';
 
 type S = {
@@ -89,6 +89,7 @@ function pillRow(p: PillSpec): HTMLElement {
   const c = h('span', `chipic ${p.tone}`); c.append(ic(PILL_ICON[p.icon], 17));
   const tx = h('div', 'ptx'); tx.append(h('span', 'ptxt', p.title), h('span', 'pcap', p.caption));
   row.append(c, tx);
+  if (p.action2) row.append(btn(`pbtn ${p.action2.style === 'gray' ? '' : p.action2.style}`.trim(), 'pill2', p.action2.label));
   if (p.action) row.append(btn(`pbtn ${p.action.style === 'gray' ? '' : p.action.style}`.trim(), 'pill', p.action.label));
   // Overdue / revision stay until closed (design: "tetap sampai ditutup"); pills without action are closable too.
   if (!p.action || p.persist) { const x = btn('xbtn', 'pillx', undefined, 'Tutup'); x.append(ic(I.close, 14)); row.append(x); }
@@ -112,8 +113,28 @@ function dismissPill() {
 const note = (title: string, caption: string, tone: PillSpec['tone'] = 'red') =>
   addPill({ id: `note:${Date.now()}`, kind: 'generic', tone, icon: tone === 'red' ? 'alert' : 'check', title, caption, persist: false });
 
+/** Timer asks "Masih mengerjakan?" (Rust saw the user come back after >= ask_after_minutes idle). Pill answers == the Focus panel's buttons == the website banner. */
+const IDLE_PILL = 'idle:timer';
+function dropIdlePill() { if (pills.some((x) => x.id === IDLE_PILL)) { pills = pills.filter((x) => x.id !== IDLE_PILL); armPill(); render(); } }
+async function syncIdlePill() {
+  if (!tmRun()) { dropIdlePill(); return; }
+  const since = await ipc.timeIdlePending().catch(() => null);
+  if (!since) { dropIdlePill(); return; }
+  if (!pills.some((x) => x.id === IDLE_PILL)) addPill(idlePill(hm(since * 1000), IDLE_PILL));
+}
+function idleAnswer(pauseAtLast: boolean) {
+  void (async () => {
+    const since = await ipc.timeIdlePending().catch(() => null);
+    dropIdlePill();
+    ipc.timeIdleClear().catch(() => {});
+    if (pauseAtLast && since) void tmAct(() => timeApi.pause(new Date(since * 1000).toISOString()));
+    else void tmAct(async () => { await timeApi.confirm(); return timeApi.state(); });
+  })();
+}
+
 function runPillAction() {
   const p = pills[0]; if (!p?.action) return;
+  if (p.kind === 'idle') { idleAnswer(false); return; }
   const to = p.action.to; const id = p.taskId;
   dismissPill();
   if (to === 'notifications') { invoke('panel_open', { view: 'notifications' }).catch(() => {}); return; }
@@ -167,12 +188,12 @@ function setTm(next: TimeState | null) {
 }
 async function loadTime() {
   if (state.locked || state.phase !== 'ready') { if (tm) setTm(null); return; }
-  try { setTm(await timeApi.state()); } catch { /* endpoint missing or offline: keep what we show */ }
+  try { setTm(await timeApi.state()); void syncIdlePill(); } catch { /* endpoint missing or offline: keep what we show */ }
 }
 /** Only the digits change every second: no relayout (same rule as the minute clock). */
 function updateTmClocks() {
   const r = tmRun(); if (!r) return;
-  const sec = sessionSecs(r, tmNow());
+  const sec = clockSecs(tm, r, tmNow());
   el.querySelectorAll<HTMLElement>('.tmclk').forEach((n) => { const t = n.dataset.f === 'c' ? fmtCompact(sec) : fmtClock(sec); if (n.textContent !== t) n.textContent = t; });
 }
 async function tmAct(fn: () => Promise<TimeState>) {
@@ -185,7 +206,7 @@ function tmResume() {
   if (taskId) void tmAct(() => timeApi.start(taskId));
   else invoke('panel_open', { view: 'focus' }).catch(() => {});
 }
-const clockSpan = (r: TimeSession, f: 'f' | 'c' = 'f') => { const c = h('span', 'tmclk', f === 'c' ? fmtCompact(sessionSecs(r, tmNow())) : fmtClock(sessionSecs(r, tmNow()))); c.dataset.f = f; return c; };
+const clockSpan = (r: TimeSession, f: 'f' | 'c' = 'f') => { const sec = clockSecs(tm, r, tmNow()); const c = h('span', 'tmclk', f === 'c' ? fmtCompact(sec) : fmtClock(sec)); c.dataset.f = f; return c; };
 function timerRow(r: TimeSession): HTMLElement {
   const brk = r.kind === 'break';
   const row = h('div', 'trow');
@@ -587,10 +608,10 @@ async function attach(paths: string[], link: string | null) {
   if (state.locked) { invoke('panel_open', {}).catch(() => {}); return; }
   try {
     const r = paths.length ? await ipc.checkFiles(paths) : { files: [], skipped: 0 };
-    if (!r.files.length && !link) { note('Tidak ada file yang valid', r.skipped > 0 ? 'Tipe tidak didukung atau lebih dari 10 MB' : 'Coba file lain'); return; }
+    if (!r.files.length && !link) { note('Tidak ada file yang valid', r.skipped > 0 ? 'Bukan file biasa atau kosong' : 'Coba file lain'); return; }
     openCenter();
     center.startSend(r.files, link);
-    if (r.skipped > 0) note(`${r.skipped} file dilewati`, 'Tipe tidak didukung atau lebih dari 10 MB');
+    if (r.skipped > 0) note(`${r.skipped} file dilewati`, 'Bukan file biasa atau kosong');
   } catch (e) { note('Gagal membaca file', errText(e)); }
 }
 async function pickFile() {
@@ -642,6 +663,7 @@ function doAct(a: string) {
   else if (a.startsWith('tab:')) { peekTab = a.slice(4) as PeekTab; render(); }
   else if (a.startsWith('row:')) { const id = a.slice(4); openCenter(); center.openTask(id); }
   else if (a === 'pill') runPillAction();
+  else if (a === 'pill2') { if (pills[0]?.kind === 'idle') idleAnswer(true); }
   else if (a === 'pillx') dismissPill();
   else if (a === 'retry') { center.retryFailed(); }
   else if (a === 'uplx') { center.clearUploads(); }
@@ -697,6 +719,7 @@ reduceMotion?.addEventListener?.('change', () => render());
 // ---------- boot ----------
 listen<S>('bubble-state', (e) => setState(e.payload));
 listen('time-changed', () => { void loadTime(); });
+listen('time-idle-return', () => { void syncIdlePill(); });
 listen<{ theme?: 'system' | 'light' | 'dark' }>('settings-changed', (e) => { if (e.payload?.theme) { theme = e.payload.theme; applyTheme(); } });
 listen<{ action: 'toggle' | 'expand' | 'collapse' | 'quick_create' }>('island-shortcut', (e) => {
   const act = e.payload?.action;

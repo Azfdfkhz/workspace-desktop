@@ -9,8 +9,12 @@
 //! we stop confirming automatically (heartbeats go out with `active = false`) and raise `time-idle-return` until the UI answers
 //! ("Masih dikerjakan" -> POST heartbeat active:true, then `time_idle_clear`; "Jeda sejak HH.MM" -> `timer/pause {at}`).
 //!
-//! Idle detection is Windows-only (GetLastInputInfo). Elsewhere the OS idle time is unknown and we report `active = true`.
-use crate::{api, state::{now, AppState}};
+//! Idle detection: Windows GetLastInputInfo; macOS `ioreg` (HIDIdleTime); Linux `xprintidle` (X11) or the Mutter/Muffin IdleMonitor over D-Bus
+//! (GNOME, Cinnamon/Linux Mint). When none is available the OS idle time is unknown and we report `active = true` (the website's 4-hour limit then never fires).
+use crate::{
+    api,
+    state::{now, AppState},
+};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
@@ -47,8 +51,86 @@ fn os_idle_secs() -> Option<u64> {
         Some((GetTickCount().wrapping_sub(li.dwTime) / 1000) as u64)
     }
 }
+/// Linux / macOS: no extra crate (the build must stay small and offline-friendly), so ask the OS through its own tools.
+/// The method that worked once is remembered (`IDLE_METHOD`), so a missing tool is not spawned every minute.
 #[cfg(not(windows))]
 fn os_idle_secs() -> Option<u64> {
+    use std::process::{Command, Stdio};
+    const NONE: u8 = 0;
+    const UNKNOWN: u8 = 255;
+    static IDLE_METHOD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(UNKNOWN);
+
+    fn run(cmd: &str, args: &[&str]) -> Option<String> {
+        let out = Command::new(cmd)
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).to_string())
+    }
+    // 1 = macOS ioreg (nanoseconds), 2 = xprintidle (milliseconds, X11), 3 = Mutter/Muffin IdleMonitor over D-Bus (milliseconds; GNOME, Cinnamon, also Wayland)
+    fn try_method(m: u8) -> Option<u64> {
+        match m {
+            1 => {
+                let t = run("ioreg", &["-c", "IOHIDSystem"])?;
+                let line = t.lines().find(|l| l.contains("HIDIdleTime"))?;
+                let ns: u64 = line.rsplit('=').next()?.trim().parse().ok()?;
+                Some(ns / 1_000_000_000)
+            }
+            2 => {
+                let ms: u64 = run("xprintidle", &[])?.trim().parse().ok()?;
+                Some(ms / 1000)
+            }
+            3 => {
+                let t = run(
+                    "gdbus",
+                    &[
+                        "call",
+                        "--session",
+                        "--dest",
+                        "org.gnome.Mutter.IdleMonitor",
+                        "--object-path",
+                        "/org/gnome/Mutter/IdleMonitor/Core",
+                        "--method",
+                        "org.gnome.Mutter.IdleMonitor.GetIdletime",
+                    ],
+                )?;
+                // "(uint64 123456,)"
+                let digits: String = t
+                    .split("uint64")
+                    .nth(1)?
+                    .chars()
+                    .skip_while(|c| !c.is_ascii_digit())
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
+                Some(digits.parse::<u64>().ok()? / 1000)
+            }
+            _ => None,
+        }
+    }
+
+    let known = IDLE_METHOD.load(Ordering::Relaxed);
+    if known == NONE {
+        return None;
+    }
+    if known != UNKNOWN {
+        return try_method(known); // a transient failure just reads as "unknown" for this tick
+    }
+    let order: &[u8] = if cfg!(target_os = "macos") {
+        &[1]
+    } else {
+        &[2, 3]
+    };
+    for &m in order {
+        if let Some(v) = try_method(m) {
+            IDLE_METHOD.store(m, Ordering::Relaxed);
+            return Some(v);
+        }
+    }
+    IDLE_METHOD.store(NONE, Ordering::Relaxed); // nothing available: report "unknown" (= active) from now on
     None
 }
 
@@ -106,13 +188,22 @@ async fn tick(app: &AppHandle) {
         return;
     }
 
-    let idle = os_idle_secs();
+    // Spawning `xprintidle` / `gdbus` / `ioreg` blocks briefly: keep it off the async worker.
+    let idle = tauri::async_runtime::spawn_blocking(os_idle_secs)
+        .await
+        .ok()
+        .flatten();
     let window = ACTIVE_WITHIN_SECS.load(Ordering::SeqCst);
     let mut active = idle.map_or(true, |s| s < window);
     if let Some(s) = idle {
         if s >= window {
             // Idle spell started at the last input, i.e. `now - idle`.
-            let _ = IDLE_SINCE.compare_exchange(0, now() - s as i64, Ordering::SeqCst, Ordering::SeqCst);
+            let _ = IDLE_SINCE.compare_exchange(
+                0,
+                now() - s as i64,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
         } else {
             let since = IDLE_SINCE.swap(0, Ordering::SeqCst);
             if since > 0 && (now() - since) as u64 >= ASK_AFTER_SECS.load(Ordering::SeqCst) {
@@ -162,5 +253,8 @@ pub fn time_idle_clear() {
 /// Broadcast `time-changed` to every window after a start / pause / break / stop, so the island re-reads the state.
 #[tauri::command]
 pub fn time_notify(app: AppHandle) {
-    let _ = app.emit("time-changed", json!({ "running": RUNNING.load(Ordering::SeqCst) }));
+    let _ = app.emit(
+        "time-changed",
+        json!({ "running": RUNNING.load(Ordering::SeqCst) }),
+    );
 }

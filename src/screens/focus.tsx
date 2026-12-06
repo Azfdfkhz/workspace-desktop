@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { errMsg, ipc, on, type TaskSummary } from '../lib/ipc';
 import { timeApi, useTimeState } from '../lib/time';
-import { autoClosed, autoText, barSegments, byStart, fmtClock, fmtDurLong, fmtDurShort, hm, lastFocus, sessionSecs, totals, type TimeSession, type TimeState } from '../lib/timefmt';
+import { autoClosed, autoText, barSegments, byStart, clockSecs, fmtClock, fmtDurLong, fmtDurShort, hm, lastFocus, sessionSecs, totals, type TimeSession, type TimeState } from '../lib/timefmt';
 import { ErrorBox, Header, Spinner, useAsync, useBusy } from '../ui';
 import Icon from '../components/Icon';
 
@@ -79,7 +79,7 @@ function TodayPanel({ state, nowMs }: { state: TimeState; nowMs: number }) {
           );
         })}
       </ul>
-      {!state.history && <p className="mt-3 rounded-2xl bg-sunken p-3 text-xs text-muted">Riwayat hari ini muncul setelah route <code>timer/sessions</code> dipasang di website (lihat website-patch/).</p>}
+      {!state.history && <p className="mt-3 rounded-2xl bg-sunken p-3 text-xs text-muted">Riwayat hari ini muncul setelah route <code>timer/sessions</code> dipasang di website (lihat CHANGES-desktop-timer-drive.md).</p>}
       {state.reference && state.reference.samples > 0 && (
         <div className="mt-3 rounded-2xl bg-sunken p-3 text-xs text-muted">
           <p className="mb-1 font-medium text-ink">Referensi</p>
@@ -125,7 +125,7 @@ export default function FocusWorkspace() {
   const onBreak = running?.kind === 'break';
   const list = state.sessions;
   const sum = totals(list, nowMs);
-  const secs = running ? sessionSecs(running, nowMs) : 0;
+  const secs = running ? clockSecs(state, running, nowMs) : 0;
   const resumeFrom = lastFocus(list);
   const closed = autoClosed(list, !!running);
   const start = (taskId: string) => act(() => timeApi.start(taskId));
@@ -157,7 +157,7 @@ export default function FocusWorkspace() {
               <h2 className="max-w-full truncate px-4 text-[22px] font-semibold text-ink" title={running.title}>{onBreak ? 'Istirahat' : running.title}</h2>
               {!onBreak && running.subtitle && <p className="-mt-2 text-sm text-muted">{running.subtitle}</p>}
               <p className="font-semibold tabular-nums tracking-tight text-ink" style={{ fontSize: 'clamp(40px, 7vw, 64px)', lineHeight: 1.1 }} role="timer" aria-label={`Durasi ${fmtDurLong(secs)}`}>{fmtClock(secs)}</p>
-              <p className="text-xs text-muted">Durasi yang telah tercatat · Aktif · Tidak ada batas waktu</p>
+              <p className="text-xs text-muted">{onBreak ? `Istirahat berjalan · fokus di tugas ini ${fmtDurShort(state.focus_base ?? 0)}` : 'Total fokus di tugas ini · tidak ada batas waktu'}</p>
               <div className="flex divide-x divide-line rounded-2xl bg-sunken px-2 py-3 text-left">
                 <div className="px-5"><p className="text-[11px] text-muted">Fokus hari ini</p><p className="text-sm font-semibold text-ink">{fmtDurLong(sum.focus)}</p></div>
                 <div className="px-5"><p className="text-[11px] text-muted">Istirahat tercatat</p><p className="text-sm font-semibold text-ink">{fmtDurLong(sum.rest)}</p></div>

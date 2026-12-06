@@ -32,9 +32,14 @@ Session = `{ access_token, refresh_token, expires_at /*unix detik*/, user:{id,em
 | POST `notifications/read-all` | Bearer | – | `{ok:true}` |
 | POST `uploads` | Bearer | `{task_id,file_name,file_size}` | `{upload_url,path,mime_type,max_size}` |
 | POST `uploads/complete` | Bearer | `{task_id,path,file_name,file_size}` | `{version_id,file_name}` |
+| POST `drive-upload` | Bearer | `{task_id,file_name,file_size,mime_type?}` | `{token}` · 409 `drive_not_connected` |
+| PUT `drive-upload` | Bearer + `x-upload-token`, `x-start` | bytes (≤ 8 MB, desktop 4 MB); kosong = tanya posisi | `{done:false,next}` / `{done:true,receipt}` |
+| POST `drive-upload/complete` | Bearer | `{task_id,receipt}` | `{version_id,file_name}` |
 | POST `submissions` | Bearer | `{task_id,message?,text?,link?,version_ids?:string[]}` | `{submission_id}` |
 
-File upload (tidak lewat Next.js, menghindari limit body serverless): `POST uploads` → klien `PUT upload_url` (header `Content-Type: mime_type`, body = bytes, streaming + progress) langsung ke Supabase Storage → `POST uploads/complete` → kumpulkan `version_id` → `POST submissions`.
+**Upload utama = Google Drive** (`drive-upload`, resumable per 4 MB lewat Next.js yang meneruskan ke Google; semua jenis dan ukuran file; `…/complete` → `version_id` → `POST submissions`). Bila `POST drive-upload` menjawab `drive_not_connected`, desktop memakai alur cadangan di bawah (maks 10 MB).
+
+File upload cadangan (tidak lewat Next.js, menghindari limit body serverless): `POST uploads` → klien `PUT upload_url` (header `Content-Type: mime_type`, body = bytes, streaming + progress) langsung ke Supabase Storage → `POST uploads/complete` → kumpulkan `version_id` → `POST submissions`.
 
 ```ts
 type Status = 'not_started'|'todo'|'in_progress'|'in_review'|'revision'|'completed'|'cancelled'
@@ -143,13 +148,15 @@ Already existing and now used by the island: `tasks/:id/comments`, `tasks/:id/ch
 
 | Method path | Body | Respons |
 |---|---|---|
-| GET `/api/desktop/timer` | – | `{ active: {id, task_id, task_title, kind, started_at, last_seen_at, confirmed_at} \| null, rules: {heartbeat_seconds, active_window_seconds, idle_close_minutes, ask_after_minutes, max_unconfirmed_hours} }` |
+| GET `/api/desktop/timer` | – | `{ active: {id, task_id, task_title, kind, started_at, last_seen_at, confirmed_at, task_focus_seconds} \| null, rules: {heartbeat_seconds, active_window_seconds, idle_close_minutes, ask_after_minutes, max_unconfirmed_hours} }` |
 | POST `/timer/start` | `{task_id}` | `{ok, session_id}` — hanya PIC tugas; status tugas otomatis jadi "Dikerjakan"; menutup timer lain |
 | POST `/timer/break` | `{}` | `{ok}` — istirahat di tugas yang sama (butuh sesi fokus berjalan) |
 | POST `/timer/pause` | `{at?: ISO}` | `{ok}` — `at` = "jeda sejak" (dijepit server) |
 | POST `/timer/stop` | `{}` | `{ok}` |
 | POST `/timer/heartbeat` | `{active}` | `{ok, open}` — `open:false` = sesi sudah ditutup server |
-| GET `/timer/sessions` | – | **route baru** (`website-patch/`): `{ sessions[], reference, server_time }` untuk "Sesi hari ini" |
+| GET `/timer/sessions` | – | `{ sessions[], reference, task_focus_seconds, server_time }` untuk "Sesi hari ini" (kini ikut di zip website) |
+
+Jam = `task_focus_seconds` (fokus selesai pada tugas) + sesi berjalan untuk fokus; istirahat = hanya sesi istirahat (sama dengan `TimerCard` website).
 
 Semua route aksi hanya menjawab `{ok}`, jadi `lib/timeapi.ts` membaca ulang state setelah tiap aksi. Aturan angka dibaca dari `rules`, tidak di-hardcode.
 `end_reason = 'auto'` ⇒ server menutup sendiri (idle di heartbeat terakhir / limit di konfirmasi + 4 jam); UI menampilkan notifikasi + **Lanjutkan**.

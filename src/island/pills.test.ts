@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deadlineCaption, deadlinePill, idleText, minutesUntil, notifPill, overduePill, revisionPill, taskBadge } from './pills';
+import { deadlineCaption, deadlinePill, idlePill, idleText, minutesUntil, notifPill, overduePill, revisionPill, taskBadge } from './pills';
 
 const now = Date.parse('2026-12-01T10:00:00Z');
 const at = (min: number) => new Date(now + min * 60000).toISOString();
@@ -42,5 +42,10 @@ describe('island pills', () => {
     expect(taskBadge({ status: 'not_started', overdue: false })).toEqual({ text: 'Belum mulai', tone: '' });
     expect(idleText({ active: 3, overdue: 1, inReview: 1, revision: 0, offline: false })).toEqual({ title: '3 task aktif', parts: [{ text: '1 terlambat', bad: true }, { text: '1 direview' }] });
     expect(idleText({ active: 0, overdue: 0, inReview: 0, revision: 0, offline: false }).parts[0]!.text).toBe('Semua beres');
+  });
+  it('asks "Masih mengerjakan?" with two answers and never auto-dismisses', () => {
+    const p = idlePill('10.06');
+    expect(p).toMatchObject({ kind: 'idle', persist: true, caption: 'Tidak ada aktivitas sejak 10.06', action2: { label: 'Jeda sejak 10.06' } });
+    expect(p.action?.label).toBe('Masih dikerjakan');
   });
 });

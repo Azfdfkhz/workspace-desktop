@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoClosed, barSegments, fmtClock, fmtCompact, fmtDurLong, fmtDurShort, hm, sessionSecs, totals, type TimeSession } from './timefmt';
+import { autoClosed, barSegments, clockSecs, fmtClock, fmtCompact, fmtDurLong, fmtDurShort, hm, sessionSecs, totals, type TimeSession } from './timefmt';
 
 const S = (o: Partial<TimeSession>): TimeSession => ({
   id: 'x', kind: 'focus', title: 'T', subtitle: null, task_id: null,
@@ -39,5 +39,11 @@ describe('timefmt', () => {
     expect(autoClosed([closed], false)?.auto_reason).toBe('idle');
     expect(autoClosed([closed], true)).toBeNull();
     expect(autoClosed([S({ ended_at: '2026-12-05T03:00:00Z', end_reason: 'pause' })], false)).toBeNull();
+  });
+  it('clock = finished focus on the task + running session (like the website); a break counts only itself', () => {
+    const now = Date.parse('2026-12-05T02:10:00Z'); // the helper session started at 02:00 -> 600 s running
+    expect(clockSecs({ focus_base: 3600 }, S({}), now)).toBe(4200);
+    expect(clockSecs({ focus_base: 3600 }, S({ kind: 'break' }), now)).toBe(600);
+    expect(clockSecs(null, S({}), now)).toBe(600);
   });
 });

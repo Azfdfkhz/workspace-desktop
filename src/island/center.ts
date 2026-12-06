@@ -857,7 +857,7 @@ export function createCenter(host: CenterHost): Center {
       const dz = h('button', 'cx-dz');
       dz.type = 'button';
       dz.disabled = s.busy;
-      dz.append(ico(ICON.drop, 26), h('b', '', 'Seret file ke sini atau klik untuk memilih'), h('span', 'cx-dzs', 'atau tempel link dengan Ctrl + V · maks. 10 MB · pdf, gambar, txt, md, docx, xlsx, pptx'));
+      dz.append(ico(ICON.drop, 26), h('b', '', 'Seret file ke sini atau klik untuk memilih'), h('span', 'cx-dzs', 'atau tempel link dengan Ctrl + V · semua jenis file · tersimpan di Google Drive'));
       dz.addEventListener('click', () => { void pickInto(s.files, renderSubmit); });
       wrap.append(dz);
 
@@ -1419,7 +1419,7 @@ export function createCenter(host: CenterHost): Center {
         try {
           const r = await ipc.checkFiles(paths);
           if (r.files.length) startSend(r.files, null);
-          if (r.skipped > 0) toast(`${r.skipped} file dilewati (tipe tidak didukung atau lebih dari 10 MB).`, 'err');
+          if (r.skipped > 0) toast(`${r.skipped} file dilewati (bukan file biasa atau kosong).`, 'err');
           else if (!r.files.length) toast('Tidak ada file yang valid.', 'err');
         } catch (e) { toast(errMsg(e), 'err'); }
         return true;
@@ -1428,7 +1428,7 @@ export function createCenter(host: CenterHost): Center {
         const r = await ipc.checkFiles(paths);
         const n = addFiles(r.files, target);
         renderSubmit();
-        if (r.skipped > 0) toast(`${r.skipped} file dilewati (tipe tidak didukung atau lebih dari 10 MB).`, 'err');
+        if (r.skipped > 0) toast(`${r.skipped} file dilewati (bukan file biasa atau kosong).`, 'err');
         else if (n > 0) toast(`${n} file ditambahkan.`, 'ok');
       } catch (e) { toast(errMsg(e), 'err'); }
       return true;

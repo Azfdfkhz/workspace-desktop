@@ -4,12 +4,14 @@
 import type { Notif, Status, TaskSummary } from './../lib/ipc';
 
 export type Tone = 'green' | 'blue' | 'amber' | 'red' | 'yellow';
-export type PillKind = 'deadline' | 'overdue' | 'waiting' | 'revision' | 'sent' | 'new' | 'approved' | 'leader' | 'generic';
+export type PillKind = 'deadline' | 'overdue' | 'waiting' | 'revision' | 'sent' | 'new' | 'approved' | 'leader' | 'generic' | 'idle';
 export type PillSpec = {
   id: string; kind: PillKind; tone: Tone; icon: 'clock' | 'alert' | 'send' | 'refresh' | 'check' | 'clip' | 'checkCircle' | 'bell';
   title: string; caption: string;
   /** Button label + style; undefined = only the close button. */
   action?: { label: string; style: 'gray' | 'red' | 'green'; to: 'task' | 'tasks' | 'notifications' | 'review' };
+  /** Optional second button (left of `action`). Only the timer's "Masih mengerjakan?" pill uses it. */
+  action2?: { label: string; style: 'gray' | 'red' | 'green' };
   taskId?: string;
   /** Overdue and revision stay until dismissed; everything else returns to idle after 4 s. */
   persist: boolean;
@@ -30,6 +32,12 @@ export function deadlineCaption(min: number): string {
   if (min < 60) return `Deadline ${min} menit lagi`;
   const h = Math.floor(min / 60); const m = min % 60;
   return m ? `Deadline ${h} jam ${m} menit lagi` : `Deadline ${h} jam lagi`;
+}
+
+/** "Masih mengerjakan?" — same question as the website's TimerGuard banner, shown when the user returns after a long idle spell. `at` = HH.MM (WIB) of the last activity. */
+export function idlePill(at: string, id = 'idle:timer'): PillSpec {
+  return { id, kind: 'idle', tone: 'yellow', icon: 'clock', title: 'Masih mengerjakan?', caption: `Tidak ada aktivitas sejak ${at}`,
+    action: { label: 'Masih dikerjakan', style: 'green', to: 'task' }, action2: { label: `Jeda sejak ${at}`, style: 'gray' }, persist: true };
 }
 
 export function deadlinePill(t: { id: string; title: string; due_at: string | null }, now = Date.now()): PillSpec | null {

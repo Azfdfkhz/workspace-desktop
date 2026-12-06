@@ -1,3 +1,24 @@
+# STATUS — Workspace Desktop
+
+## Timer sama dengan website + upload ke Google Drive (terbaru)
+**Timer** (acuan: `TimerCard`, `TimerGuard`, `time/actions.ts`, migrasi 0011 + 0013 di website)
+- Jam kini = total fokus SELESAI pada tugas + sesi berjalan (seperti kartu timer website), bukan hanya lama sesi. Istirahat menghitung istirahatnya saja dan menampilkan "fokus di tugas ini". Di island (kapsul, tab Timer, orb, panel Focus) dan Focus Workspace. Sumber: `task_focus_seconds` dari `GET timer` / `timer/sessions`.
+- Route `timer/sessions` yang dulu hanya ada di `website-patch/` kini ikut di zip website (jadi "Sesi hari ini", Lanjutkan setelah Jeda, Referensi tampil tanpa langkah manual). `website-patch/` dihapus.
+- "Masih mengerjakan?" kini muncul **di island** (pill dengan "Masih dikerjakan" / "Jeda sejak HH.MM"), tidak hanya di layar Focus yang sering sedang tertutup. Jawaban di island, panel Focus, dan website memakai aturan server yang sama.
+- Deteksi idle OS sebelumnya hanya Windows; di Linux/macOS dianggap selalu aktif, jadi timer yang lupa dijeda tidak pernah berhenti sendiri dan tidak pernah bertanya. Kini: macOS `ioreg`, Linux `xprintidle` (X11) atau IdleMonitor Mutter/Muffin lewat `gdbus` (GNOME, Cinnamon/Linux Mint). Bila tak satu pun ada, tetap dianggap aktif (di Linux Mint pasang `xprintidle` bila perlu: `sudo apt install xprintidle`).
+- `timer/start` di website kini ikut memperbarui baris Spreadsheet saat status jadi Dikerjakan (seperti tombol Mulai fokus di web).
+
+**Upload file**
+- Upload dari desktop kini ke **Google Drive** (folder Akar/Project/Tugas, sama dengan web): resumable per 4 MB, memori konstan, otomatis lanjut bila koneksi putus, **semua jenis dan ukuran file**. Rute web baru `drive-upload` (+ `/complete`). Batas 10 MB, filter jenis file di dialog, dan daftar ekstensi dihapus dari alur Drive.
+- Cadangan: bila Google Drive belum terhubung di workspace, desktop memakai Supabase Storage seperti dulu (maks 10 MB, pdf/gambar/txt/md/docx/xlsx/pptx) dengan pesan yang menjelaskan alasannya.
+- Teks 10 MB di island, bubble, dan layar Kirim hasil diganti.
+
+**Belum / jujur**
+- Belum dijalankan: `npm install`, build Vite, `cargo check`, build Tauri, dan route website (sandbox tanpa jaringan). Lolos: `tsc` strict untuk `bubble.ts` + island + lib (stub Tauri), tes `timefmt` (7) dan `pills` (7) lewat shim; `rustfmt` mengurai `timer.rs`, `api.rs`, `commands.rs`.
+- `focus.tsx` (React) hanya diubah kecil dan belum di-typecheck karena sandbox tanpa tipe React.
+- Yang paling perlu dites sungguhan: upload file >10 MB ke Drive, "Masih mengerjakan?" setelah idle (turunkan `ask_after_minutes` sementara), dan `xprintidle`/`gdbus` di Linux Mint.
+
+---
 ## Perbaikan 404 timer (terbaru)
 **Penyebab:** desktop memanggil `/api/desktop/time/*` (tebakan di tahap 1), sedangkan website menyediakan `/api/desktop/timer` dan `/timer/{start|break|pause|stop|heartbeat}`. Bentuk datanya juga beda (timer selalu terikat tugas: `start {task_id}`; `break` tanpa body; `stop` bukan `finish`; heartbeat menjawab `open`, bukan `running`).
 **Perubahan:** `lib/timeapi.ts` dan `src-tauri/src/timer.rs` mengikuti kontrak website; layar Focus kini memilih TUGAS (bukan teks bebas) untuk mulai/ganti; aturan idle dibaca dari `rules` (tanya setelah 90 menit; heartbeat `active:false` sampai dijawab). Satu route baru untuk website: `website-patch/` (`GET /api/desktop/timer/sessions`) untuk "Sesi hari ini", total, dan Referensi; tanpa route itu timer tetap jalan tanpa riwayat.
