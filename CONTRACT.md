@@ -134,3 +134,35 @@ returns `sheet_warning` when the task is linked to a Google Sheet and the row co
 | GET `tasks` / `tasks/:id` | Bearer | `TaskSummary` gains `progress {done,total}\|null` and `updated_at`; `scope=all&status=...` for leader/mgmt |
 
 Already existing and now used by the island: `tasks/:id/comments`, `tasks/:id/checklist/:itemId`, `tasks/:id/revise` (Leader "Buka Revisi"), `tasks/:id/status` (manual status).
+
+
+---
+## Timer Focus (desktop ⇄ web)
+
+**Sumber kebenaran = route website** (`team-workspace`: `src/app/api/desktop/timer/**`, `CHANGES-timer-idle.md`, migrasi 0011 + 0013). Desktop tidak menduplikasi aturannya.
+
+| Method path | Body | Respons |
+|---|---|---|
+| GET `/api/desktop/timer` | – | `{ active: {id, task_id, task_title, kind, started_at, last_seen_at, confirmed_at} \| null, rules: {heartbeat_seconds, active_window_seconds, idle_close_minutes, ask_after_minutes, max_unconfirmed_hours} }` |
+| POST `/timer/start` | `{task_id}` | `{ok, session_id}` — hanya PIC tugas; status tugas otomatis jadi "Dikerjakan"; menutup timer lain |
+| POST `/timer/break` | `{}` | `{ok}` — istirahat di tugas yang sama (butuh sesi fokus berjalan) |
+| POST `/timer/pause` | `{at?: ISO}` | `{ok}` — `at` = "jeda sejak" (dijepit server) |
+| POST `/timer/stop` | `{}` | `{ok}` |
+| POST `/timer/heartbeat` | `{active}` | `{ok, open}` — `open:false` = sesi sudah ditutup server |
+| GET `/timer/sessions` | – | **route baru** (`website-patch/`): `{ sessions[], reference, server_time }` untuk "Sesi hari ini" |
+
+Semua route aksi hanya menjawab `{ok}`, jadi `lib/timeapi.ts` membaca ulang state setelah tiap aksi. Aturan angka dibaca dari `rules`, tidak di-hardcode.
+`end_reason = 'auto'` ⇒ server menutup sendiri (idle di heartbeat terakhir / limit di konfirmasi + 4 jam); UI menampilkan notifikasi + **Lanjutkan**.
+
+### Heartbeat (Rust, `src-tauri/src/timer.rs`)
+- Loop every 60 s while `phase = ready` **and** a session runs. The panel can be closed (its WebView is destroyed), so this cannot live in React.
+- `active = true` iff Windows reports mouse/keyboard input within `rules.active_window_seconds` (`GetLastInputInfo`). Other OS: always `true` (idle unknown).
+- First tick after login reads `GET timer` once (also the rules) so a session that survived an app restart keeps its heartbeat.
+- `{open:false}` in the heartbeat reply ⇒ emits `time-changed`; the UI re-reads state.
+- Coming back from an idle spell ≥ `rules.ask_after_minutes` (90) emits `time-idle-return {since}` and heartbeats stay `active:false` until answered: **Masih dikerjakan** (`heartbeat {active:true}` + `time_idle_clear`) or **Jeda sejak HH.MM** (`timer/pause {at}`).
+
+### New IPC / events
+`time_track(running)` · `time_idle_pending() → epoch_s|null` · `time_idle_clear()` · `time_notify()` (broadcasts `time-changed` after any start/pause/break/finish so the island re-reads). Events: `time-changed {running}`, `time-idle-return {since}`.
+
+### Island & Bubble (stage 3)
+The island mirrors `GET timer` (+ `timer/sessions`) (on boot/unlock, on `time-changed`, and once a minute as a safety net) and sends `start`/`pause` itself. Compact capsule `● title 01:24:36` (Istirahat: `Istirahat 04:12 [Kembali bekerja]`), a "Timer" tab first in the hover preview, and in bubble mode the orb shows `mm:ss` (`h:mm` from 1 h), sand-colored while resting; clicking it opens the Focus panel (Jeda / Istirahat / Buka Focus Workspace).

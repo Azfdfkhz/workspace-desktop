@@ -8,6 +8,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import './island/capsule.css';
 import { ipc, type IslandSettings, type Notif, type Role, type TaskSummary } from './lib/ipc';
+import { timeApi } from './lib/timeapi';
+import { fmtClock, fmtCompact, fmtDurShort, lastFocus, sessionSecs, totals, type TimeSession, type TimeState } from './lib/timefmt';
 import { createCenter, type UploadSummary } from './island/center';
 import { h, relTime } from './island/dom';
 import { fill, I, svgIcon } from './island/icons';
@@ -23,8 +25,8 @@ type S = {
   nextDue: string | null; lastUpdated: number | null; people: string[]; peopleMore: number; island: IslandSettings;
 };
 type View = 'center' | 'peek' | 'upload' | 'error' | 'pill' | 'idle' | 'orb';
-type PeekTab = 'dashboard' | 'task' | 'notif';
-type Qm = 'closed' | 'menu' | 'more' | 'notes' | 'tools';
+type PeekTab = 'timer' | 'dashboard' | 'task' | 'notif';
+type Qm = 'closed' | 'menu' | 'more' | 'notes' | 'tools' | 'focus';
 
 const el = document.getElementById('bubble') as HTMLDivElement;
 const live = document.getElementById('live') as HTMLDivElement;
@@ -53,6 +55,8 @@ let qm: Qm = 'closed';
 let curW = 0; let curH = 0; let winW = 0; let winH = 0; let token = 0; let rendering = false; let booted = false;
 let hoverTimer: number | undefined; let shrinkTimer: number | undefined; let lastLive = ''; let lastView: View | '' = '';
 const seenNotifs = new Set<string>(); let notifsSeeded = false; let alertedDue = '';
+// Timer Focus (sheet "Island & Bubble"): the island only mirrors `GET timer` (+ `timer/sessions`); the heartbeat lives in Rust (timer.rs).
+let tm: TimeState | null = null; let tmOff = 0; let tmBusy = false; let tmTicker: number | undefined;
 
 // ---------- helpers ----------
 const animated = () => state.island.animation_enabled && !reduceMotion?.matches;
@@ -148,8 +152,73 @@ async function checkDeadline() {
   } catch { /* skip */ }
 }
 
+// ---------- Timer Focus (compact capsule · expanded tab · orb · focus panel) ----------
+const tmNow = () => Date.now() + tmOff;
+const tmRun = (): TimeSession | null => (!state.locked && state.phase === 'ready' ? tm?.running ?? null : null);
+const tmSig = () => { const r = tmRun(); return r ? `${r.id}|${r.kind}|${r.title}|${r.subtitle ?? ''}` : ''; };
+function setTm(next: TimeState | null) {
+  const before = tmSig(); const had = !!tmRun();
+  tm = next;
+  if (next) { const t = Date.parse(next.server_time); tmOff = Number.isNaN(t) ? 0 : t - Date.now(); ipc.timeTrack(!!next.running).catch(() => {}); }
+  const has = !!tmRun();
+  if (!had && has) peekTab = 'timer'; else if (had && !has && peekTab === 'timer') peekTab = 'dashboard';
+  window.clearInterval(tmTicker); tmTicker = has ? window.setInterval(updateTmClocks, 1000) : undefined;
+  if (booted && tmSig() !== before) render();
+}
+async function loadTime() {
+  if (state.locked || state.phase !== 'ready') { if (tm) setTm(null); return; }
+  try { setTm(await timeApi.state()); } catch { /* endpoint missing or offline: keep what we show */ }
+}
+/** Only the digits change every second: no relayout (same rule as the minute clock). */
+function updateTmClocks() {
+  const r = tmRun(); if (!r) return;
+  const sec = sessionSecs(r, tmNow());
+  el.querySelectorAll<HTMLElement>('.tmclk').forEach((n) => { const t = n.dataset.f === 'c' ? fmtCompact(sec) : fmtClock(sec); if (n.textContent !== t) n.textContent = t; });
+}
+async function tmAct(fn: () => Promise<TimeState>) {
+  if (tmBusy) return; tmBusy = true;
+  try { setTm(await fn()); ipc.timeNotify().catch(() => {}); } catch (e) { note('Timer gagal', errText(e)); } finally { tmBusy = false; }
+}
+function tmResume() {
+  const r = tmRun(); const lf = tm ? lastFocus(tm.sessions) : null;
+  const taskId = r?.task_id ?? lf?.task_id ?? null; // a break keeps the task of the focus it came from
+  if (taskId) void tmAct(() => timeApi.start(taskId));
+  else invoke('panel_open', { view: 'focus' }).catch(() => {});
+}
+const clockSpan = (r: TimeSession, f: 'f' | 'c' = 'f') => { const c = h('span', 'tmclk', f === 'c' ? fmtCompact(sessionSecs(r, tmNow())) : fmtClock(sessionSecs(r, tmNow()))); c.dataset.f = f; return c; };
+function timerRow(r: TimeSession): HTMLElement {
+  const brk = r.kind === 'break';
+  const row = h('div', 'trow');
+  row.append(h('span', `tm-dot${brk ? ' brk' : ''}`), h('span', 'tt', brk ? 'Istirahat' : r.title), clockSpan(r));
+  if (brk) row.append(btn('tbtn sage', 'tm:resume', 'Kembali bekerja'));
+  return row;
+}
+function timerPeek(r: TimeSession): HTMLElement[] {
+  const brk = r.kind === 'break'; const t = tm ? totals(tm.sessions, tmNow()) : { focus: 0, rest: 0 };
+  const title = h('div', 'title'); title.append(h('span', `dot${brk ? ' warn' : ''}`), h('span', '', brk ? 'Istirahat' : r.title));
+  const sub = h('div', 'sub', brk ? 'Waktu istirahat berjalan' : r.subtitle ?? 'Sedang dikerjakan');
+  const big = h('div', 'tmbig'); big.append(clockSpan(r));
+  const stats = h('div', 'tstats'); stats.append(h('span', 'tstat', `Fokus ${fmtDurShort(t.focus)}`), h('span', 'tstat dim', `Istirahat ${fmtDurShort(t.rest)}`));
+  const row = h('div', 'tbtns');
+  if (brk) row.append(btn('tbtn sage', 'tm:resume', 'Kembali bekerja'));
+  else { const p = btn('tbtn sage', 'tm:pause'); p.append(svgIcon(fill.pause, 13, '', 0), h('span', '', 'Jeda')); row.append(p, btn('tbtn', 'tm:break', 'Istirahat')); }
+  row.append(btn('tlink', 'tm:open', 'Buka Focus Workspace →'));
+  return [title, sub, big, stats, row];
+}
+function focusPanel(r: TimeSession): HTMLElement {
+  const brk = r.kind === 'break'; const p = h('div', 'fp');
+  const head = h('div', 'fphead'); head.append(h('span', '', 'Focus'), h('span', `fpst${brk ? ' brk' : ''}`, brk ? 'Istirahat' : 'Aktif'));
+  const big = h('div', 'fpc'); big.append(clockSpan(r));
+  const row = h('div', 'fpb');
+  if (brk) row.append(btn('tbtn sage', 'tm:resume', 'Kembali bekerja'));
+  else { const j = btn('tbtn', 'tm:pause'); j.append(svgIcon(fill.pause, 13, '', 0), h('span', '', 'Jeda')); row.append(j, btn('tbtn sage', 'tm:break', 'Istirahat')); }
+  p.append(head, h('div', 'fpt', brk ? 'Istirahat' : r.title), big, row, btn('fpl', 'tm:open', 'Buka Focus Workspace →'), btn('fpl muted', 'tm:menu', 'Menu cepat'));
+  return p;
+}
+
 // ---------- compact views ----------
 function idleRow(): HTMLElement {
+  const run = tmRun(); if (run) return timerRow(run);
   const row = h('div', 'prow');
   const c = h('span', 'chipic dark');
   if (state.locked) {
@@ -203,6 +272,7 @@ const byUrgency = (a: TaskSummary, b: TaskSummary) => Number(b.overdue) - Number
 function peekView(): HTMLElement {
   const { locked, offline, unread, nextDue, activeTasks: act, overdueTasks: od, inReview, revision, people, peopleMore } = state;
   const x = h('div', 'xp');
+  if (peekTab === 'timer' && !tmRun()) peekTab = 'dashboard';
 
   const left = h('div', 'xl');
   left.append(ic(locked ? I.lock : I.clock, 20), clockEl(), h('span', 'date', dateText()));
@@ -218,9 +288,13 @@ function peekView(): HTMLElement {
       const b = btn(`chip${peekTab === t ? ' on' : ''}`, `tab:${t}`); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(peekTab === t));
       b.append(h('span', '', label)); if (n > 0) b.append(h('span', 'n', n > 99 ? '99+' : String(n))); return b;
     };
+    if (tmRun()) chips.append(chip('timer', 'Timer'));
     chips.append(chip('dashboard', 'Dashboard'), chip('task', 'Task'), chip('notif', 'Notifikasi', unread));
     mid.append(chips);
-    if (peekTab === 'dashboard') {
+    const run = tmRun();
+    if (peekTab === 'timer' && run) {
+      mid.append(...timerPeek(run));
+    } else if (peekTab === 'dashboard') {
       const dot = od > 0 ? 'bad' : act > 0 ? '' : 'warn';
       const title = h('div', 'title'); title.append(h('span', `dot ${dot}`.trim()), h('span', '', act > 0 ? `${act} Task Aktif` : 'Tidak ada task aktif'));
       const sub = h('div', 'sub');
@@ -292,7 +366,9 @@ function qmView(): HTMLElement {
   const head = (title: string) => {
     const hd = h('div', 'qhead'); const back = btn('qback', 'qmback', undefined, 'Kembali'); back.append(ic(I.chevLeft, 16)); hd.append(back, h('span', '', title)); return hd;
   };
-  if (qm === 'menu') {
+  if (qm === 'focus' && tmRun()) {
+    box.classList.add('focus'); box.setAttribute('aria-label', 'Panel Focus'); box.append(focusPanel(tmRun()!));
+  } else if (qm === 'menu') {
     const g = h('div', 'qgrid');
     g.append(
       qi('qm:tasks', 'Tugas Saya', tile(I.checkCircle, false, state.activeTasks)),
@@ -341,9 +417,12 @@ function miniPlayer(): HTMLElement {
 }
 function orbRow(): HTMLElement {
   const row = h('div', 'bbrow');
+  if (qm === 'focus' && !tmRun()) qm = 'closed';
   if (qm === 'closed') {
-    const orb = btn('orb', 'orb', undefined, `Buka menu cepat${state.unread ? `, ${state.unread} notifikasi belum dibaca` : ''}`);
-    orb.append(state.locked ? svgIcon(I.lock, 26) : svgIcon(fill.grid, 28, '', 0));
+    const run = tmRun();
+    const orb = btn(run ? `orb tm${run.kind === 'break' ? ' brk' : ''}` : 'orb', 'orb', undefined, run ? `Timer ${run.kind === 'break' ? 'istirahat' : run.title} berjalan. Buka panel Focus` : `Buka menu cepat${state.unread ? `, ${state.unread} notifikasi belum dibaca` : ''}`);
+    if (run) { orb.title = run.kind === 'break' ? 'Istirahat' : run.title; orb.append(clockSpan(run, 'c')); }
+    else orb.append(state.locked ? svgIcon(I.lock, 26) : svgIcon(fill.grid, 28, '', 0));
     const dot = state.offline ? 'off' : state.overdueTasks > 0 ? 'bad' : state.activeTasks > 0 ? 'warn' : '';
     orb.append(h('span', `sdot ${dot}`.trim()));
     if (state.unread > 0 && !state.locked) orb.append(h('span', 'ubadge', state.unread > 99 ? '99+' : String(state.unread)));
@@ -466,7 +545,8 @@ function render() {
 
 function announce(v: View) {
   const { activeTasks: a, overdueTasks: o, unread, locked, offline } = state;
-  const msg = locked ? 'Workspace terkunci' : `${a} task aktif, ${o} terlambat, ${unread} notifikasi baru${offline ? ', offline' : ''}`;
+  const run = tmRun();
+  const msg = locked ? 'Workspace terkunci' : `${run ? `Timer ${run.kind === 'break' ? 'istirahat' : run.title} berjalan. ` : ''}${a} task aktif, ${o} terlambat, ${unread} notifikasi baru${offline ? ', offline' : ''}`;
   el.removeAttribute('title');
   if (v === 'center') { el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Pusat tugas Workspace'); }
   else if (v === 'idle') { el.setAttribute('role', 'button'); el.setAttribute('aria-label', `Perbesar island. ${msg}`); }
@@ -480,13 +560,14 @@ function tick() {
   const txt = clockText();
   el.querySelectorAll('.clk').forEach((n) => { if (n.textContent !== txt) n.textContent = txt; });
   void checkDeadline();
+  void loadTime(); // safety net: the island also re-reads on `time-changed`, this covers a missed event
   window.setTimeout(tick, 60000 - (Date.now() % 60000) + 50);
 }
 
 const signature = () => JSON.stringify([centerOpen, state.activeTasks, state.overdueTasks, state.inReview, state.revision, state.unread, state.locked, state.offline, state.nextDue, state.lastUpdated, state.people, state.peopleMore, state.island]);
 function setState(s: Partial<S>) {
   const before = signature();
-  const prev = { overdue: state.overdueTasks, unread: state.unread, ready: state.phase === 'ready' };
+  const prev = { overdue: state.overdueTasks, unread: state.unread, ready: state.phase === 'ready', locked: state.locked };
   state = { ...state, ...s, island: { ...state.island, ...(s.island ?? {}) } };
   if (state.phase === 'ready' && !role) void ipc.getPhase().then((r) => { role = r.me?.role ?? null; }).catch(() => {});
   if (state.phase !== 'ready') { role = null; notifsSeeded = false; seenNotifs.clear(); }
@@ -495,7 +576,9 @@ function setState(s: Partial<S>) {
     if (state.unread > prev.unread) void checkNotifs();
     void checkDeadline();
   } else if (state.phase === 'ready' && !prev.ready) { void checkNotifs(); void checkDeadline(); } // checkNotifs seeds the seen-set silently
-  if (state.locked) { if (centerOpen) { centerOpen = false; center.hide(); } pills = []; qm = 'closed'; }
+  if (state.phase === 'ready' && ((!prev.ready) || (prev.locked && !state.locked))) void loadTime();
+  if (state.locked) { if (centerOpen) { centerOpen = false; center.hide(); } pills = []; qm = 'closed'; if (tm) setTm(null); }
+  else if (state.phase !== 'ready' && tm) setTm(null);
   if (booted && signature() !== before) render();
 }
 
@@ -562,7 +645,12 @@ function doAct(a: string) {
   else if (a === 'pillx') dismissPill();
   else if (a === 'retry') { center.retryFailed(); }
   else if (a === 'uplx') { center.clearUploads(); }
-  else if (a === 'orb') setQm('menu');
+  else if (a === 'orb') setQm(tmRun() ? 'focus' : 'menu');
+  else if (a === 'tm:pause') void tmAct(() => timeApi.pause());
+  else if (a === 'tm:break') void tmAct(() => timeApi.break());
+  else if (a === 'tm:resume') tmResume();
+  else if (a === 'tm:open') { if (qm !== 'closed') setQm('closed'); invoke('panel_open', { view: 'focus' }).catch(() => {}); }
+  else if (a === 'tm:menu') setQm('menu');
   else if (a === 'qmclose') setQm('closed');
   else if (a === 'qmback') setQm(qm === 'notes' || qm === 'tools' ? 'more' : 'menu');
   else if (a === 'qm:more') setQm('more');
@@ -608,6 +696,7 @@ reduceMotion?.addEventListener?.('change', () => render());
 
 // ---------- boot ----------
 listen<S>('bubble-state', (e) => setState(e.payload));
+listen('time-changed', () => { void loadTime(); });
 listen<{ theme?: 'system' | 'light' | 'dark' }>('settings-changed', (e) => { if (e.payload?.theme) { theme = e.payload.theme; applyTheme(); } });
 listen<{ action: 'toggle' | 'expand' | 'collapse' | 'quick_create' }>('island-shortcut', (e) => {
   const act = e.payload?.action;

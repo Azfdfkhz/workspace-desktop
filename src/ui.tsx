@@ -6,13 +6,13 @@ import Icon from './components/Icon';
 
 // Status vocabulary + colors = team-workspace/src/components/ui.tsx (STATUS), so a task reads the same in both apps.
 export const STATUS: Record<Status, { label: string; cls: string; dot: string }> = {
-  not_started: { label: 'Belum mulai', cls: 'bg-neutral-soft text-muted', dot: 'bg-muted' },
-  todo: { label: 'To do', cls: 'bg-neutral-soft text-ink', dot: 'bg-muted' },
-  in_progress: { label: 'Dikerjakan', cls: 'bg-primary-light text-primary', dot: 'bg-primary' },
-  in_review: { label: 'Direview', cls: 'bg-warn-soft text-warn', dot: 'bg-warn' },
-  revision: { label: 'Revisi', cls: 'bg-bad-soft text-bad', dot: 'bg-bad' },
+  not_started: { label: 'Belum mulai', cls: 'bg-sunken text-muted', dot: 'bg-muted' },
+  todo: { label: 'To do', cls: 'bg-sunken text-ink', dot: 'bg-muted' },
+  in_progress: { label: 'Dikerjakan', cls: 'bg-primary-soft text-primary-dark', dot: 'bg-primary' },
+  in_review: { label: 'Direview', cls: 'badge-line', dot: 'bg-ink' },
+  revision: { label: 'Revisi', cls: 'bg-warn-soft text-warn', dot: 'bg-warn' },
   completed: { label: 'Selesai', cls: 'bg-ok-soft text-ok', dot: 'bg-ok' },
-  cancelled: { label: 'Dibatalkan', cls: 'bg-neutral-soft text-muted', dot: 'bg-line-strong' },
+  cancelled: { label: 'Dibatalkan', cls: 'bg-sunken text-muted', dot: 'bg-line-strong' },
 };
 export const STATUS_LABEL = Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [k, v.label])) as Record<Status, string>;
 export const PRIORITY_LABEL: Record<Priority, string> = { low: 'Rendah', medium: 'Sedang', high: 'Tinggi', urgent: 'Mendesak' };
@@ -100,16 +100,14 @@ export function useBusy() {
   return { busy, run };
 }
 
-/** Screen header = website PageHeader (26px semibold title, muted sub, actions right). Also a window drag region. */
-export function Header({ title, sub, onBack, right }: { title: string; sub?: string; onBack?: () => void; right?: ReactNode }) {
+/** Screen header (Calm sheets): optional "‹ Tugas" back link, 26px title, muted sub, actions right. Also a window drag region. */
+export function Header({ title, sub, onBack, backLabel = 'Kembali', right }: { title: string; sub?: ReactNode; onBack?: () => void; backLabel?: string; right?: ReactNode }) {
   return (
-    <header data-tauri-drag-region className="mb-6 flex flex-none flex-wrap items-start justify-between gap-4">
-      <div data-tauri-drag-region className="flex min-w-0 items-start gap-3">
-        {onBack && <button className="btn btn-icon mt-0.5 shrink-0" onClick={onBack} aria-label="Kembali"><Icon name="left" className="h-5 w-5" /></button>}
-        <div data-tauri-drag-region className="min-w-0">
-          <h1 data-tauri-drag-region className="truncate text-[26px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
-          {sub && <p className="mt-1 text-sm leading-6 text-muted">{sub}</p>}
-        </div>
+    <header data-tauri-drag-region className="mb-5 flex flex-none flex-wrap items-end justify-between gap-4">
+      <div data-tauri-drag-region className="min-w-0">
+        {onBack && <button className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink" onClick={onBack}><Icon name="left" className="h-4 w-4" />{backLabel}</button>}
+        <h1 data-tauri-drag-region className="truncate text-[26px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
+        {sub && <div className="mt-1 text-sm leading-6 text-muted">{sub}</div>}
       </div>
       {right && <div className="shrink-0">{right}</div>}
     </header>

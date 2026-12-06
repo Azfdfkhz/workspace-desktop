@@ -5,6 +5,7 @@ mod poller;
 mod security;
 mod shortcuts;
 mod state;
+mod timer;
 mod tray;
 mod windows;
 
@@ -52,6 +53,7 @@ pub fn run() {
                 .clone();
             shortcuts::apply(&handle, &cfg);
             poller::start(handle.clone());
+            timer::start(handle.clone());
             // Every launch starts at the lock / setup screen (PRD 5.2).
             windows::open_panel(&handle, None)?;
             Ok(())
@@ -101,6 +103,10 @@ pub fn run() {
             commands::export_logs,
             commands::app_version,
             commands::quit_app,
+            timer::time_track,
+            timer::time_idle_pending,
+            timer::time_idle_clear,
+            timer::time_notify,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Workspace Desktop");

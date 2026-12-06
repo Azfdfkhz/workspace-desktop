@@ -30,6 +30,12 @@ const P: Record<string, ReactNode> = {
   minus: <path d="M6 12h12" />,
   lock: <><rect x="4.5" y="10.5" width="15" height="10" rx="2.5" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /></>,
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+  home: <path d="M4 11.5 12 4l8 7.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-5.5H9v5.5H5.5A1.5 1.5 0 0 1 4 19v-7.5Z" />,
+  history: <><path d="M4 12a8 8 0 1 0 2.5-5.8" /><path d="M4 4.5V8h3.5M12 8v4.5l3 1.8" /></>,
+  table: <><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M3.5 15h17M9.5 4.5v15" /></>,
+  chart: <path d="M5 20V10M12 20V4M19 20v-7" />,
+  sliders: <path d="M4 7h9M17 7h3M4 17h3M11 17h9M13 4.5v5M7 14.5v5" />,
+  power: <path d="M12 3.5v8M7 6.5a7 7 0 1 0 10 0" />,
   upload: <path d="M12 16V5M7.5 9.5 12 5l4.5 4.5M4.5 16.5v2a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-2" />,
 };
 export default function Icon({ name, className = 'h-5 w-5' }: { name: string; className?: string }) {

@@ -53,7 +53,7 @@ export type Profile = { display_name: string; email: string; workspace_name: str
 /** GET /api/desktop/workspaces item (see CONTRACT: optional endpoint; the picker is skipped when it is missing or has <= 1 item). */
 export type WorkspaceItem = { id: string; name: string; role: Role; member_count: number; stats?: { open: number; revision: number; unread: number } };
 export type WorkspaceList = { items: WorkspaceItem[]; current_id?: string };
-export type View = 'home' | 'tasks' | 'create' | 'notifications' | 'settings' | 'task';
+export type View = 'home' | 'focus' | 'overview' | 'history' | 'spreadsheet' | 'insights' | 'prefs' | 'tasks' | 'create' | 'notifications' | 'settings' | 'task';
 export type NavTarget = { view: View; id?: string };
 export type DiagItem = { name: string; status: 'ok' | 'warn' | 'fail'; detail: string };
 
@@ -117,6 +117,12 @@ export const ipc = {
   exportLogs: () => call<{ path: string } | null>('export_logs'),
   appVersion: () => call<{ app: string; tauri: string }>('app_version'),
   quitApp: () => call<object>('quit_app'),
+  // Timer Focus (heartbeat runs in Rust; see src-tauri/src/timer.rs)
+  timeTrack: (running: boolean) => call<void>('time_track', { running }),
+  timeIdlePending: () => call<number | null>('time_idle_pending'),
+  timeIdleClear: () => call<void>('time_idle_clear'),
+  /** Tell every window (panel + island) that the timer changed, so each re-reads the timer state. */
+  timeNotify: () => call<void>('time_notify'),
 };
 
 export function on<T>(event: string, cb: (p: T) => void): Promise<UnlistenFn> {

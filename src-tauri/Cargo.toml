@@ -29,6 +29,10 @@ argon2 = "0.5"
 rand = "0.8"
 url = "2"
 
+# Timer idle guard: OS idle time (GetLastInputInfo) on Windows.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation"] }
+
 # RAM/size: small, no unwinding, link-time optimisation.
 [profile.release]
 opt-level = "s"

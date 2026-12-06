@@ -334,3 +334,35 @@ button:focus-visible, .chip:focus-visible, .drop:focus-visible { outline: 2px so
 /* Poppins runs ~8% wider than the previous face: give the status pills room so captions are not clipped. */
 .prow { max-width: 460px; }
 .s-idle .prow { min-width: 296px; }
+
+/* ── Timer (sheet "Island & Bubble"): compact capsule · expanded tab · orb · focus panel ─────────────── */
+.s-idle .trow { display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 20px 0 18px; }
+.tm-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: rgb(var(--capsule-ok)); }
+.tm-dot.brk { background: rgb(var(--warn-soft)); }
+.trow .tt { max-width: 190px; overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; font-weight: 600; color: rgb(var(--capsule-ink)); }
+.trow .tmclk { font-size: 14px; font-weight: 600; color: rgb(var(--capsule-ink)); }
+.tbtn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 16px; border-radius: 16px; background: var(--i-chip); color: var(--i-ink); font-size: 13px; font-weight: 600; transition: filter .15s, background .15s; }
+.tbtn:hover { background: rgb(var(--line)); }
+.tbtn.sage { background: rgb(var(--capsule-ok)); color: rgb(var(--capsule)); }
+.tbtn.sage:hover { background: rgb(var(--capsule-ok)); filter: brightness(1.06); }
+.tbtn:focus-visible, .tlink:focus-visible, .fpl:focus-visible { outline: 2px solid var(--i-brand-500); outline-offset: 2px; }
+.s-idle .tbtn.sage { margin-left: 4px; height: 30px; }
+.tmbig { font-size: 30px; font-weight: 700; letter-spacing: -.01em; line-height: 1.1; color: var(--i-ink); }
+.tstats { display: flex; flex-wrap: wrap; gap: 6px; }
+.tstat { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 999px; background: var(--i-accent-bg); color: var(--i-accent); font-size: 12.5px; font-weight: 600; }
+.tstat.dim { background: var(--i-chip); color: var(--i-ink-2); }
+.tbtns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tlink { margin-left: auto; font-size: 12.5px; font-weight: 600; color: var(--i-accent); }
+.tlink:hover, .fpl:hover { text-decoration: underline; }
+.orb.tm { font-size: 15px; font-weight: 700; letter-spacing: -.01em; }
+.orb.tm.brk, :root[data-theme="dark"] .orb.tm.brk { background: rgb(var(--warn-soft)); color: rgb(var(--warn)); box-shadow: var(--i-shadow-sm), 0 0 0 1px rgb(var(--warn) / .25); }
+.qm.focus { width: 262px; padding: 16px 18px; }
+.fphead { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 500; color: var(--i-ink-2); }
+.fpst { display: inline-flex; align-items: center; height: 22px; padding: 0 10px; border-radius: 11px; background: var(--i-accent-bg); color: var(--i-accent); font-size: 11.5px; font-weight: 600; }
+.fpst.brk { background: rgb(var(--warn-soft)); color: rgb(var(--warn)); }
+.fpt { margin-top: 10px; font-size: 14px; font-weight: 600; color: var(--i-ink); white-space: normal; overflow-wrap: anywhere; }
+.fpc { margin: 2px 0 12px; font-size: 30px; font-weight: 700; letter-spacing: -.01em; color: var(--i-ink); }
+.fpb { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fpb .tbtn { width: 100%; padding: 0 8px; }
+.fpl { display: block; margin-top: 12px; font-size: 12.5px; font-weight: 600; color: var(--i-accent); }
+.fpl.muted { margin-top: 6px; color: var(--i-ink-2); font-weight: 500; }

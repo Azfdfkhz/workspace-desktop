@@ -49,3 +49,22 @@ export function stepIndex(status: string): number {
     default: return -1;
   }
 }
+
+/** Relative time for lists: "baru saja" · "10 mnt lalu" · "2 jam lalu" · "Kemarin" · "3 Des". */
+export function ago(iso: string, now = Date.now()): string {
+  const diff = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 1000));
+  if (diff < 60) return 'baru saja';
+  if (diff < 3600) return `${Math.floor(diff / 60)} mnt lalu`;
+  const days = dayNum(todayKey(now)) - dayNum(wibKey(iso));
+  if (diff < 86400 && days === 0) return `${Math.floor(diff / 3600)} jam lalu`;
+  if (days <= 1) return 'Kemarin';
+  const d = wib(new Date(iso).getTime());
+  return `${d.getUTCDate()} ${MONTHS_ID[d.getUTCMonth()]!.slice(0, 3)}`;
+}
+
+/** Is `iso` inside the current Monday-based week (WIB)? Used by "Selesai minggu ini". */
+export function inThisWeek(iso: string, now = Date.now()): boolean {
+  const today = dayNum(todayKey(now)); const n = dayNum(wibKey(iso));
+  const sinceMonday = (wib(now).getUTCDay() + 6) % 7;
+  return n >= today - sinceMonday && n <= today;
+}

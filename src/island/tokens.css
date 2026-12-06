@@ -2,6 +2,7 @@
    Everything here is an ALIAS over src/design/tokens.css (the website palette) — no new colors.
    `--i-*` names keep the island's own CSS readable; light/dark follow <html data-theme> exactly like the main panel. */
 @import '../design/tokens.css';
+@import '../design/calm-tokens.css';
 
 :root {
   font-family: var(--font-sans);

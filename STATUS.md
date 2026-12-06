@@ -1,3 +1,31 @@
+## Perbaikan 404 timer (terbaru)
+**Penyebab:** desktop memanggil `/api/desktop/time/*` (tebakan di tahap 1), sedangkan website menyediakan `/api/desktop/timer` dan `/timer/{start|break|pause|stop|heartbeat}`. Bentuk datanya juga beda (timer selalu terikat tugas: `start {task_id}`; `break` tanpa body; `stop` bukan `finish`; heartbeat menjawab `open`, bukan `running`).
+**Perubahan:** `lib/timeapi.ts` dan `src-tauri/src/timer.rs` mengikuti kontrak website; layar Focus kini memilih TUGAS (bukan teks bebas) untuk mulai/ganti; aturan idle dibaca dari `rules` (tanya setelah 90 menit; heartbeat `active:false` sampai dijawab). Satu route baru untuk website: `website-patch/` (`GET /api/desktop/timer/sessions`) untuk "Sesi hari ini", total, dan Referensi; tanpa route itu timer tetap jalan tanpa riwayat.
+**Belum diuji:** semuanya terhadap server sungguhan; `tsc` (stub) lolos, Rust belum di-`cargo check`.
+
+---
+## Island & Bubble timer — tahap 3 (terbaru)
+`bubble.ts` + `island/capsule.css`: kapsul ringkas dengan timer, tab "Timer" di pratinjau hover (judul, subjudul, jam, chip Fokus/Istirahat, Jeda/Istirahat, Buka Focus Workspace), orb bubble berisi waktu (hijau; pasir saat istirahat), panel Focus saat orb diklik. Token palet Calm kini dipakai island (`design/calm-tokens.css`, kapsul `#2B302A`). `time_notify` (Rust) menyinkronkan panel ↔ island; `lib/timeapi.ts` bebas React supaya bundle island tidak menarik React.
+**Belum:** tooltip hover pada orb (jendela bubble dipotong sesuai ukuran konten), Break Reminder, Overview/Work History/Time Spreadsheet/Insights/Preferences. **Verifikasi:** `tsc` (stub) lolos termasuk `bubble.ts`; tes `timefmt` lolos; tampilan visual dan Rust belum dijalankan.
+
+---
+## Restyle "Calm Productivity" — tahap 2 (terbaru)
+Sumber: zip desain ke-2 (Beranda, Tugas, Detail Tugas, Buat Tugas, Notifikasi, Pengaturan). Warna diambil dari piksel PNG → `src/design/calm.css` (hanya tema terang; gelap tetap dari `tokens.css`). **Blok `:root` di calm.css menimpa token yang dulu "dihasilkan dari website"**: bila `globals.css` website sudah memakai palet yang sama, regenerasi `tokens.css` dengan `tools/ui-verify/token-parity.mjs` lalu hapus blok itu.
+- Shell baru: title bar (W · Workspace · Terhubung · − ×), sidebar sage dengan kartu workspace, grup "Workspace" (Beranda, Tugas, Notifikasi + badge) dan "Focus & Productivity" (Overview, Focus Workspace, Work History, Time Spreadsheet, Insights, Preferences), chip pengguna di bawah → Pengaturan. Top bar lama dihapus.
+- Beranda: 4 angka (Selesai minggu ini dihitung dari 50 tugas selesai terakhir yang `updated_at`-nya minggu ini — API belum punya penghitung), banner timer berjalan → Focus, My Tasks, Upcoming Deadline, Notifikasi terbaru.
+- Tugas: tab My Tasks/Semua (Leader/Management), pencarian, chip filter (Semua = semua status kecuali dibatalkan), baris lengkap. Detail Tugas: 2 kolom, menu Ubah status, Kirim untuk review, Detail, "Waktu tercatat hari ini" (dari sesi timer bertanda tugas itu). Buat Tugas: 2 kolom, prioritas segmented, chip PIC; **deadline kini dibaca sebagai WIB (+07:00)** sesuai labelnya.
+- Notifikasi dikelompokkan Baru/Sebelumnya (ikon lonceng, bukan inisial: payload belum membawa nama pelaku). Pengaturan 2 kolom sesuai desain; pengaturan island lengkap dan troubleshooting ada di "Pengaturan lanjutan".
+- Menu Overview, Work History, Time Spreadsheet, Insights, Preferences menampilkan layar "menyusul".
+**Verifikasi:** `tsc` strict lolos dengan stub tipe React/Tauri (lemah: banyak `any`); tes `format` baru (ago, inThisWeek) dan `timefmt` lolos lewat shim. Belum: `npm install`, build Vite/Tailwind, tampilan visual, Rust.
+
+---
+## Timer Focus — tahap 1 (terbaru)
+Ditambah: layar **Focus Workspace** (`src/screens/focus.tsx`, menu "Focus & Productivity"), klien API (`src/lib/time.ts`), helper murni + tes (`src/lib/timefmt.ts`, `timefmt.test.ts`), dan heartbeat/idle guard di Rust (`src-tauri/src/timer.rs`, dependensi `windows-sys` khusus Windows). Kontrak: `CONTRACT.md` bagian "Timer Focus".
+Fungsi: mulai/ganti aktivitas, Jeda, Istirahat ↔ Kembali bekerja, Selesai, sesi hari ini (bar + daftar), notifikasi sesi ditutup otomatis (+ Lanjutkan), dan "Jeda sejak HH.MM" setelah kembali dari idle ≥ 5 menit.
+**Belum:** route web `/api/desktop/time/*` (lihat CONTRACT; butuh migrasi 0011 yang tidak ikut terunggah), Island/Bubble versi timer, layar Overview, Work History, Time Spreadsheet, Insights, Preferences, Break Reminder.
+**Verifikasi jujur:** hanya `timefmt.test.ts` yang dijalankan (5 kasus lolos lewat shim). `npm install`, `tsc`, `cargo check`, dan build Tauri belum dijalankan (sandbox tanpa jaringan); `GetLastInputInfo` belum diuji di Windows sungguhan.
+
+---
 # STATUS — Workspace Desktop
 
 ## Tambahan: manajemen tugas di island (terbaru)
