@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ipc, on, type Me, type NavTarget, type PendingDrop, type Phase, type Profile, type Settings, type View, type WorkspaceList } from './lib/ipc';
 import { Setup, Lock, WorkspaceLogin, WorkspacePicker } from './screens/auth';
 import FocusWorkspace from './screens/focus';
+import { OverviewScreen } from './screens/overview';
+import { WorkHistory } from './screens/history';
+import { TimeSpreadsheet } from './screens/spreadsheet';
+import { InsightsScreen } from './screens/insights';
 import { Home, TaskList, TaskDetailView, CreateTask, clearListCache } from './screens/tasks';
 import { Notifications, SettingsScreen } from './screens/misc';
 import { ActivityScreen } from './screens/activity';
@@ -20,7 +24,7 @@ const FOCUS: NavItem[] = [
   { view: 'spreadsheet', label: 'Time Spreadsheet', icon: 'table' }, { view: 'insights', label: 'Insights', icon: 'chart' }, { view: 'prefs', label: 'Preferences', icon: 'sliders' },
 ];
 /** Designed, not built yet (stage 3+): the nav entry exists, the screen says so. */
-const SOON = new Set<View>(['overview', 'history', 'spreadsheet', 'insights', 'prefs']);
+const SOON = new Set<View>(['prefs']);
 function ComingSoon({ title }: { title: string }) {
   return <div className="flex h-full min-h-0 flex-col"><Header title={title} sub="Layar ini menyusul di tahap berikutnya." /><Empty>Belum tersedia di aplikasi desktop.</Empty></div>;
 }
@@ -178,7 +182,11 @@ export default function App() {
             {nav.view === 'tasks' && <TaskList me={me} go={go} />}
             {nav.view === 'calendar' && <CalendarScreen me={me} go={go} />}
             {nav.view === 'activity' && <ActivityScreen go={go} />}
+            {nav.view === 'overview' && <OverviewScreen go={go} />}
             {nav.view === 'focus' && <FocusWorkspace />}
+            {nav.view === 'history' && <WorkHistory go={go} />}
+            {nav.view === 'spreadsheet' && <TimeSpreadsheet />}
+            {nav.view === 'insights' && <InsightsScreen />}
             {SOON.has(nav.view) && <ComingSoon title={label(nav.view)} />}
             {nav.view === 'task' && nav.id && <TaskDetailView key={nav.id} id={nav.id} me={me} go={go} onBack={back} />}
             {nav.view === 'create' && (quickCreate ? <CreateTask onBack={back} onCreated={(id) => { setStack([]); setNav({ view: 'task', id }); }} /> : <TaskList me={me} go={go} />)}

@@ -173,3 +173,17 @@ Semua route aksi hanya menjawab `{ok}`, jadi `lib/timeapi.ts` membaca ulang stat
 
 ### Island & Bubble (stage 3)
 The island mirrors `GET timer` (+ `timer/sessions`) (on boot/unlock, on `time-changed`, and once a minute as a safety net) and sends `start`/`pause` itself. Compact capsule `● title 01:24:36` (Istirahat: `Istirahat 04:12 [Kembali bekerja]`), a "Timer" tab first in the hover preview, and in bubble mode the orb shows `mm:ss` (`h:mm` from 1 h), sand-colored while resting; clicking it opens the Focus panel (Jeda / Istirahat / Buka Focus Workspace).
+
+
+---
+## Riwayat waktu (Work History · Time Spreadsheet · Insights) — usulan route baru, `website-patch/`
+
+Belum ada di website; file ada di `website-patch/src/app/api/desktop/timer/`. Memakai fungsi web yang sama (`lib/waktu`, `lib/waktu-data`), tanpa migrasi.
+
+| Method path | Auth | Body / Query | Response |
+|---|---|---|---|
+| GET `timer/history` | Bearer (data milik sendiri, RLS) | `from`, `to` = `YYYY-MM-DD` (WIB; default Senin pekan ini..hari ini; maks 366 hari) · `format=csv` | `{from,to,label,server_time,truncated,sessions[{id,task_id,kind,title,project,stage,started_at,ended_at,end_reason,seconds}],days[{date,focus,rest,sessions}],stats{avg_focus_per_active_day,total_focus,total_rest,sessions,active_days},stages[{stage,tasks,avg_focus}],rows[{date,task_id,title,project,stage,focus,rest,last_at}]}` · dengan `format=csv`: `{filename,csv}` |
+| DELETE `timer/sessions/:id` | Bearer | – | `{ok:true}` · 409 bila sesi masih berjalan atau bukan milik sendiri |
+
+Angka (rata-rata fokus hanya pada hari yang punya fokus, sesi dihitung pada hari WIB saat DIMULAI, tahap = judul sebelum " — ") dihitung server dengan kode web, bukan di klien.
+`truncated=true` bila rentang mencapai 1000 sesi (batas `sesiRentang`).

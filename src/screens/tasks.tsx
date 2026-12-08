@@ -5,6 +5,8 @@ import Icon from '../components/Icon';
 import { ago, dueLabel, greeting, inThisWeek, initials } from '../lib/format';
 import { useTimeState } from '../lib/time';
 import { ManageCard } from './taskmanage';
+import { SheetLinkCard } from '../components/SheetLinkCard';
+import type { SheetLink } from '../island/model';
 import { fmtClock, fmtDurLong, sessionSecs, totals } from '../lib/timefmt';
 
 type Go = (view: View, id?: string) => void;
@@ -263,19 +265,31 @@ export function CreateTask({ onBack, onCreated }: { onBack: () => void; onCreate
   const [title, setTitle] = useState(''); const [desc, setDesc] = useState(''); const [prio, setPrio] = useState<Priority>('medium');
   const [due, setDue] = useState(''); const [project, setProject] = useState(''); const [assignees, setAssignees] = useState<string[]>([]); const [checklist, setChecklist] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<SheetLink | null>(null); const [sheetProblem, setSheetProblem] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ id: string; warning: string } | null>(null);
   const { busy, run } = useBusy();
 
   const submit = (e: FormEvent) => { e.preventDefault(); setErr(null);
     if (!title.trim()) return setErr('Judul wajib diisi.');
+    if (sheetProblem) return setErr(sheetProblem);
     // The field says WIB: read the typed time as UTC+7 regardless of this computer's time zone.
     const dueIso = due ? new Date(`${due.length === 16 ? `${due}:00` : due}+07:00`).toISOString() : undefined;
     run(async () => { try {
-      const r = await ipc.api<{ id: string }>('POST', '/api/desktop/tasks', {
+      const r = await ipc.api<{ id: string; sheet_warning?: string | null }>('POST', '/api/desktop/tasks', {
         title: title.trim(), description: desc.trim() || undefined, priority: prio, due_at: dueIso,
-        project_id: project || undefined, assignee_ids: assignees, checklist: checklist.split('\n').map((s) => s.trim()).filter(Boolean) });
-      onCreated(r.id);
+        project_id: project || undefined, assignee_ids: assignees, checklist: checklist.split('\n').map((s) => s.trim()).filter(Boolean),
+        sheet: sheet ?? undefined });
+      // The task is saved either way; a Sheets failure is only a warning (same as the web).
+      if (r.sheet_warning) setSaved({ id: r.id, warning: r.sheet_warning }); else onCreated(r.id);
     } catch (x) { setErr(errMsg(x)); } });
   };
+  if (saved) return (
+    <div className="flex h-full min-h-0 flex-col">
+      <Header title="Tugas disimpan" sub="Spreadsheet belum diperbarui" onBack={() => onCreated(saved.id)} backLabel="Tugas" />
+      <ErrorBox msg={`Tugas tersimpan, tetapi baris Spreadsheet gagal diperbarui: ${saved.warning}`} />
+      <div className="pt-4"><button className="btn btn-primary min-h-11 px-6" onClick={() => onCreated(saved.id)}>Buka tugas</button></div>
+    </div>
+  );
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Header title="Buat tugas" sub="Tulis brief singkat, sisanya bisa menyusul" onBack={onBack} backLabel="Tugas" />
@@ -287,6 +301,7 @@ export function CreateTask({ onBack, onCreated }: { onBack: () => void; onCreate
               <Field label="Judul *" id="t"><input id="t" className="input" placeholder="Apa yang harus dikerjakan?" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} autoFocus /></Field>
               <Field label="Deskripsi" id="d"><textarea id="d" className="input" rows={4} placeholder="Tujuan, acuan, dan hasil yang diharapkan" value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
               <Field label="Checklist (satu item per baris)" id="c"><textarea id="c" className="input" rows={4} value={checklist} onChange={(e) => setChecklist(e.target.value)} /></Field>
+              <SheetLinkCard disabled={busy} onChange={(l, p) => { setSheet(l); setSheetProblem(p); }} />
             </div>
             <div className="min-w-0 space-y-4">
               <Field label="Project" id="pr"><select id="pr" className="input" value={project} onChange={(e) => setProject(e.target.value)}><option value="">Tanpa project</option>{meta.data?.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>

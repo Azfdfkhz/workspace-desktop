@@ -10,6 +10,7 @@ timer, timer/start|break|pause|stop|heartbeat|sessions.
 ## Used in code but NOT in CONTRACT.md (document before relying on them)
 - `GET /api/desktop/workspaces`
 - `POST /api/desktop/workspaces/select`
+Verified against `team-workspace-main_6`: **neither route exists in the website source.** RPCs `my_workspaces()` and `set_active_workspace(uuid)` exist (0012).
 
 ## Needed by the PRD with no documented endpoint (do not invent; ask the web owner / read the web routes)
 | PRD area | Missing capability |
@@ -18,9 +19,9 @@ timer, timer/start|break|pause|stop|heartbeat|sessions.
 | Calendar | none strictly required if built from `GET tasks` due dates; confirm the web calendar rules |
 | Documents | list, folders, folder navigation, Docs/Sheets viewer, spreadsheet table view, Input & Output, permissions, Drive connection status, registration |
 | Team | members, roles, custom roles, permissions, invitations, suspend, ownership transfer |
-| Work History | sessions by day/week/month, delete session |
-| Time Spreadsheet | filterable/sortable time records, export |
-| Insights | aggregated work patterns, averages, frequency, historical reference, export |
+| Work History | PATCH READY: `timer/history`, `DELETE timer/sessions/:id` in `website-patch/` (not yet in the website) |
+| Time Spreadsheet | PATCH READY: rows from `timer/history`; CSV via `format=csv` |
+| Insights | PATCH READY: aggregates from `timer/history` (web's `lib/waktu`); export = web `/insights/export` |
 | Settings | web-synced preferences (workspace, account, notifications, Drive status) |
 | Dashboard | server-side "completed this week" counter |
 | Tasks | filters by priority/project/assignee/overdue (check whether `GET tasks` accepts them), submission and review history |
@@ -29,3 +30,6 @@ timer, timer/start|break|pause|stop|heartbeat|sessions.
 
 ## Wave A note
 `GET tasks` is now also called with the documented `offset` parameter (Calendar paging). Activity, task edit/assignees/archive/delete/checklist from the panel reuse endpoints already used by the island. No new endpoints. Detailed blocked operations: `BLOCKED_API_REQUIREMENTS.md`.
+
+## Wave A3 note
+New desktop calls: `GET timer/history`, `DELETE timer/sessions/:id` (both require the new web routes in `website-patch/`). `timer/sessions` in the website already returns today only, as documented.

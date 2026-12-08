@@ -19,3 +19,11 @@ For each: obtain the route list (file listing of `src/app/api/desktop/` or the w
 
 ## Not produced yet
 UI_ALIGNMENT.md, TEST_REPORT.md, FINAL_PARITY_REPORT.md: they must describe results, and nothing has been built or run.
+
+## Wave A2 (done in code, UNVER)
+- Sheet link card in panel Create Task.
+- Overview screen from `timer` + `timer/sessions`.
+- `UI_ALIGNMENT.md` written (partial inspection, see file).
+
+## Wave A3 (done in code, UNVER)
+Work History, Time Spreadsheet, Insights from the website's own `lib/waktu` via new routes in `website-patch/`. Next: deploy patch, typecheck both repos, add `workspaces` routes if missing, Preferences/Break Reminder (needs a preference store: web has `notif-prefs` only).
